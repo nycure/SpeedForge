@@ -12,6 +12,15 @@ from .progress import ProgressBar, ProgressReporter, ProgressTask, resolve_repor
 from .scheduler import ChunkTask, DownloadCoordinator, InterfaceRuntime, is_network_exception
 from .storage import DiskWriter
 
+_PENDING_COMMIT_TASKS: set[asyncio.Task] = set()
+
+
+async def drain_pending_commits() -> None:
+    """Wait for any shielded disk-write + metadata-record tasks still running."""
+    while _PENDING_COMMIT_TASKS:
+        pending = list(_PENDING_COMMIT_TASKS)
+        await asyncio.gather(*pending, return_exceptions=True)
+
 
 def resolve_iface_initial_workers(
     iface: InterfaceInfo,
@@ -146,7 +155,10 @@ async def _flush_buffer(
         await writer.write_at(write_offset, data)
         await coordinator.record_written(chunk, write_offset, n)
 
-    await asyncio.shield(_commit_write())
+    commit_task = asyncio.create_task(_commit_write())
+    _PENDING_COMMIT_TASKS.add(commit_task)
+    commit_task.add_done_callback(_PENDING_COMMIT_TASKS.discard)
+    await asyncio.shield(commit_task)
     if chunk.cap_reserved > 0:
         consumed = min(n, chunk.cap_reserved)
         chunk.cap_reserved -= consumed

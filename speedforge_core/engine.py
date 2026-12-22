@@ -56,6 +56,7 @@ from .workers import (
     _execute_chunk_attempt,
     _flush_buffer,
     _refresh_presigned_mirror,
+    drain_pending_commits,
     monitor_interface_recovery,
     reconcile_iface_workers,
     resolve_iface_initial_workers,
@@ -813,6 +814,8 @@ async def download_file(
             if bg_tasks:
                 await asyncio.gather(*bg_tasks, return_exceptions=True)
 
+            with contextlib.suppress(BaseException):
+                await drain_pending_commits()
             with contextlib.suppress(BaseException):
                 await writer.flush()
             writer.close()

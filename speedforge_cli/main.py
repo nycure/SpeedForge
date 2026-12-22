@@ -761,7 +761,15 @@ def main() -> int:
         if args.torrent or is_torrent_target(args.url):
             out_dir = Path(args.output).resolve() if args.output else Path.cwd()
             final_path = asyncio.run(
-                download_torrent(args.url.strip(), out_dir, interfaces, reporter=reporter)
+                download_torrent(
+                    args.url.strip(),
+                    out_dir,
+                    interfaces,
+                    reporter=reporter,
+                    proxy=args.proxy,
+                    per_iface_dns=not args.no_per_iface_dns,
+                    use_doh=args.doh,
+                )
             )
             run_post_actions(
                 final_path,

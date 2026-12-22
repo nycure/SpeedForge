@@ -15,6 +15,7 @@ const DEFAULT_SETTINGS = {
 };
 
 const tabMediaCache = new Map();
+const tabMediaLocks = new Map();
 const tabsWithBadgeOverride = new Set();
 let lastGlobalSpeedText = "";
 let webRequestHooked = false;
@@ -221,9 +222,19 @@ function updateBadge(tabId, items) {
   }
 }
 
-async function recordMediaItem(tabId, urlStr, kind) {
-  if (!tabId || tabId < 0 || !/^https?:\/\//i.test(urlStr)) return;
-  if (urlStr.startsWith("http://127.0.0.1")) return;
+function recordMediaItem(tabId, urlStr, kind) {
+  if (!tabId || tabId < 0 || !/^https?:\/\//i.test(urlStr)) return Promise.resolve();
+  if (urlStr.startsWith("http://127.0.0.1")) return Promise.resolve();
+  const prev = tabMediaLocks.get(tabId) || Promise.resolve();
+  const next = prev.catch(() => {}).then(() => _recordMediaItemImpl(tabId, urlStr, kind));
+  tabMediaLocks.set(tabId, next);
+  next.finally(() => {
+    if (tabMediaLocks.get(tabId) === next) tabMediaLocks.delete(tabId);
+  });
+  return next;
+}
+
+async function _recordMediaItemImpl(tabId, urlStr, kind) {
   if (!tabMediaCache.has(tabId) && chrome.storage?.session) {
     try {
       const saved = await chrome.storage.session.get(`media_${tabId}`);
@@ -307,6 +318,7 @@ chrome.permissions?.onAdded?.addListener((perms) => {
 
 chrome.tabs?.onRemoved?.addListener((tabId) => {
   tabMediaCache.delete(tabId);
+  tabMediaLocks.delete(tabId);
   tabsWithBadgeOverride.delete(tabId);
   if (chrome.storage?.session) {
     chrome.storage.session.remove(`media_${tabId}`).catch(() => {});
@@ -316,6 +328,7 @@ chrome.tabs?.onRemoved?.addListener((tabId) => {
 chrome.tabs?.onUpdated?.addListener((tabId, changeInfo) => {
   if (changeInfo.status === "loading" && changeInfo.url) {
     tabMediaCache.delete(tabId);
+    tabMediaLocks.delete(tabId);
     if (chrome.storage?.session) {
       chrome.storage.session.remove(`media_${tabId}`).catch(() => {});
     }

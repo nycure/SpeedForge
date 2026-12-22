@@ -1,6 +1,7 @@
 param(
     [string]$Version = "1.4.1",
-    [switch]$SkipInstaller
+    [switch]$SkipInstaller,
+    [switch]$BuildMsix
 )
 
 $ErrorActionPreference = "Stop"
@@ -95,4 +96,9 @@ $NotesLines = @(
     "``````"
 ) + $SumLines + @("``````")
 $NotesLines | Set-Content -Path (Join-Path $Root "dist\RELEASE_NOTES.md") -Encoding UTF8
+if ($BuildMsix) {
+    Write-Host "==> Building opt-in MSIX package..." -ForegroundColor Cyan
+    & (Join-Path $PSScriptRoot "build_msix.ps1") -Version $Version -SourceDir (Join-Path $Root "dist\SpeedForge")
+    if ($LASTEXITCODE -ne 0) { throw "MSIX packaging failed" }
+}
 Write-Host "==> Build complete! Artifacts written to dist\" -ForegroundColor Green

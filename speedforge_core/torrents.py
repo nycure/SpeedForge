@@ -8,6 +8,7 @@ import importlib.util
 from pathlib import Path
 import time
 
+from .backends import create_backend_session
 from .models import APP_VERSION, DownloadError, InterfaceInfo
 from .progress import ProgressReporter, resolve_reporter
 from .storage import safe_unlink
@@ -44,6 +45,54 @@ def _fetch_remote_torrent_file(url: str, output_dir: Path) -> Path:
     meta_file = output_dir / f".speedforge_{digest}.torrent"
     meta_file.write_bytes(data)
     return meta_file
+
+
+async def _fetch_remote_torrent_async(
+    url: str,
+    output_dir: Path,
+    candidates: list[InterfaceInfo],
+    *,
+    proxy: str | None = None,
+    per_iface_dns: bool = False,
+    use_doh: bool = False,
+    timeout_sec: float = 20.0,
+) -> Path:
+    if not candidates:
+        return await asyncio.to_thread(_fetch_remote_torrent_file, url, output_dir)
+    max_bytes = 20 * 1024 * 1024
+    headers = {"User-Agent": f"SpeedForge/{APP_VERSION}"}
+    last_err: Exception | None = None
+    for iface in candidates:
+        sess = create_backend_session(
+            "auto",
+            iface=iface,
+            limit=1,
+            ssl_setting=True,
+            timeout_sec=timeout_sec,
+            headers=headers,
+            proxy=proxy,
+            per_iface_dns=per_iface_dns and not proxy,
+            use_doh=use_doh,
+        )
+        try:
+            async with sess.request("GET", url, allow_redirects=True) as resp:
+                resp.raise_for_status()
+                buf = bytearray()
+                async for part in resp.iter_chunked(65536):
+                    buf.extend(part)
+                    if len(buf) > max_bytes:
+                        raise DownloadError(".torrent metadata file exceeds 20 MB limit")
+                digest = hashlib.sha1(url.encode("utf-8", errors="ignore")).hexdigest()[:12]
+                meta_file = output_dir / f".speedforge_{digest}.torrent"
+                meta_file.write_bytes(bytes(buf))
+                return meta_file
+        except DownloadError:
+            raise
+        except Exception as exc:
+            last_err = exc
+        finally:
+            await sess.close()
+    raise DownloadError(f"Failed to download .torrent metadata: {last_err}") from last_err
 
 
 def _load_torrent_params(lt, target: str, resume_path: Path, output_dir: Path):
@@ -105,6 +154,9 @@ async def download_torrent(
     progress_callback: Callable[[dict], None] | None = None,
     stop_event: asyncio.Event | None = None,
     reporter: ProgressReporter | None = None,
+    proxy: str | None = None,
+    per_iface_dns: bool = False,
+    use_doh: bool = False,
 ) -> Path:
     """Download a .torrent file or magnet link bound across all active interface IPs."""
     rep = resolve_reporter(reporter)
@@ -131,7 +183,16 @@ async def download_torrent(
     resume_path = _resume_file_for(output_dir, target)
     local_target = target
     if target.strip().lower().startswith(("http://", "https://")):
-        local_target = str(await asyncio.to_thread(_fetch_remote_torrent_file, target.strip(), output_dir))
+        local_target = str(
+            await _fetch_remote_torrent_async(
+                target.strip(),
+                output_dir,
+                candidates,
+                proxy=proxy,
+                per_iface_dns=per_iface_dns,
+                use_doh=use_doh,
+            )
+        )
     try:
         params = _load_torrent_params(lt, local_target, resume_path, output_dir)
     except Exception as exc:

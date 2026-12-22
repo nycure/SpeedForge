@@ -50,13 +50,17 @@ if ($SourceDir) {
     if (-not $ExpectedZipSha256) {
         $SumsUrl = "https://github.com/nycure/SpeedForge/releases/download/v$Version/SHA256SUMS.txt"
         $SumsPath = Join-Path $DistDir "SHA256SUMS-$Version.txt"
-        Write-Host "==> Downloading $SumsUrl..."
-        Invoke-WebRequest -Uri $SumsUrl -OutFile $SumsPath -UseBasicParsing
-        $MatchLine = Get-Content -Path $SumsPath | Where-Object { $_ -match ([regex]::Escape($ZipName) + '$') } | Select-Object -First 1
-        if ($MatchLine -and $MatchLine -match '^([a-fA-F0-9]{64})\s+') {
-            $ExpectedZipSha256 = $Matches[1].ToLowerInvariant()
-        } else {
-            throw "Could not find SHA-256 entry for $ZipName in $SumsUrl. Pass -ExpectedZipSha256 explicitly."
+        try {
+            Write-Host "==> Downloading $SumsUrl..."
+            Invoke-WebRequest -Uri $SumsUrl -OutFile $SumsPath -UseBasicParsing
+            $MatchLine = Get-Content -Path $SumsPath | Where-Object { $_ -match ([regex]::Escape($ZipName) + '$') } | Select-Object -First 1
+            if ($MatchLine -and $MatchLine -match '^([a-fA-F0-9]{64})\s+') {
+                $ExpectedZipSha256 = $Matches[1].ToLowerInvariant()
+            } else {
+                throw "Could not find SHA-256 entry for $ZipName in $SumsUrl. Pass -ExpectedZipSha256 explicitly."
+            }
+        } finally {
+            if (Test-Path $SumsPath) { Remove-Item -Force -ErrorAction SilentlyContinue $SumsPath }
         }
     }
     $ActualHash = (Get-FileHash -Path $ZipPath -Algorithm SHA256).Hash.ToLowerInvariant()

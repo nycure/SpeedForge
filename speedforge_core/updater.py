@@ -103,7 +103,7 @@ def parse_release_payload(payload: dict, current_version: str = APP_VERSION) -> 
     expected_sha256: str | None = None
     # Match strictly on the asset-named line first; only accept a single bare hash when no sidecar exists
     if asset_name:
-        expected_sha256 = parse_sha256_sidecar_text(notes, asset_name=asset_name)
+        expected_sha256 = parse_sha256_sidecar_text(notes, asset_name=asset_name, allow_bare_hash=False)
     if expected_sha256 is None and sha_asset_url is None:
         all_hashes = re.findall(r"\b([a-fA-F0-9]{64})\b", notes)
         if len(all_hashes) == 1:
@@ -169,7 +169,12 @@ def verify_update_sha256(file_path: Path, expected_sha256: str) -> bool:
     return actual.lower() == expected_sha256.strip().lower()
 
 
-def parse_sha256_sidecar_text(text: str, asset_name: str | None = None) -> str | None:
+def parse_sha256_sidecar_text(
+    text: str,
+    asset_name: str | None = None,
+    *,
+    allow_bare_hash: bool = True,
+) -> str | None:
     """Extract a 64-hex SHA-256 digest from a .sha256 or SHA256SUMS.txt payload."""
     lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
     if asset_name:
@@ -179,8 +184,8 @@ def parse_sha256_sidecar_text(text: str, asset_name: str | None = None) -> str |
                 m = re.search(r"\b([a-fA-F0-9]{64})\b", line)
                 if m:
                     return m.group(1).lower()
-        # A single bare hash line (no filename column) is accepted for dedicated .sha256 files
-        if len(lines) == 1:
+        # A single bare hash line (no filename column) is accepted only for dedicated .sha256 files
+        if allow_bare_hash and len(lines) == 1:
             m = re.fullmatch(r"([a-fA-F0-9]{64})", lines[0])
             if m:
                 return m.group(1).lower()
@@ -196,6 +201,7 @@ def fetch_sidecar_sha256_sync(
     *,
     asset_name: str | None = None,
     timeout_sec: float = 8.0,
+    allow_bare_hash: bool = True,
 ) -> str | None:
     req = urllib.request.Request(
         sha_url,
@@ -212,16 +218,18 @@ def fetch_sidecar_sha256_sync(
             raw = resp.read().decode("utf-8", errors="replace")
     except (OSError, urllib.error.URLError):
         return None
-    return parse_sha256_sidecar_text(raw, asset_name=asset_name)
+    return parse_sha256_sidecar_text(raw, asset_name=asset_name, allow_bare_hash=allow_bare_hash)
 
 
 async def resolve_update_sha256(info: UpdateInfo, *, timeout_sec: float = 8.0) -> str | None:
     if info.sha_asset_url:
+        is_dedicated_sidecar = urlparse(info.sha_asset_url).path.lower().endswith(".sha256")
         sidecar = await asyncio.to_thread(
             fetch_sidecar_sha256_sync,
             info.sha_asset_url,
             asset_name=info.asset_name,
             timeout_sec=timeout_sec,
+            allow_bare_hash=is_dedicated_sidecar,
         )
         if sidecar:
             return sidecar

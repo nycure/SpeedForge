@@ -417,13 +417,15 @@ class DownloadQueueServer:
             name = sanitize_filename(dn) if dn else "torrent_download"
             return name, str((base_dir / name).resolve())
         if url_leaf and has_file_extension(url_leaf):
-            # Do not save raw HLS/DASH stream bytes under a .m3u8/.mpd playlist extension
+            # Leave HLS/DASH manifests without a forced extension so download_stream picks .mp4 or .ts
             if is_stream_manifest(url):
                 stem = Path(sanitize_filename(url_leaf)).stem or "stream"
-                name = sanitize_filename(f"{stem}.mp4")
+                name = sanitize_filename(stem)
+                category_hint = f"{name}.mp4"
             else:
                 name = sanitize_filename(url_leaf)
-            target_dir = base_dir if save_dir else pick_category_subfolder(base_dir, name, self.settings)
+                category_hint = name
+            target_dir = base_dir if save_dir else pick_category_subfolder(base_dir, category_hint, self.settings)
             return name, str((target_dir / name).resolve())
         # Leave filename unresolved (directory path ending with os.sep) so probe resolves Content-Disposition/Content-Type
         return "", str(base_dir).rstrip("\\/") + os.sep
