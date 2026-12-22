@@ -13,12 +13,14 @@ DARK_BG = (15, 14, 13, 255)  # #0F0E0D Warm Editorial primary ink
 
 def load_base_icon() -> Image.Image:
     im = Image.open(ICO_PATH)
-    # Pillow picks largest frame (256x256) automatically for ICO when resizing
-    if hasattr(im, "size") and max(im.size) < 256:
-        for sz in sorted(getattr(im, "info", {}).get("sizes", []), reverse=True):
-            if sz[0] >= 256:
-                im = im.copy()
-                break
+    # Pillow exposes available ICO frame dimensions via im.info["sizes"]; pick the largest explicitly
+    sizes = sorted(getattr(im, "info", {}).get("sizes", []), reverse=True)
+    if sizes and max(im.size) < max(sizes[0]):
+        try:
+            im.size = sizes[0]
+        except Exception:
+            pass
+    im.load()
     return im.convert("RGBA")
 
 

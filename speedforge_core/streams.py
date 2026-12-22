@@ -314,7 +314,7 @@ def parse_dash_mpd(xml_text: str, base_url: str, quality: str = "best") -> dict[
             if not mime and rep_mime:
                 mime = rep_mime
 
-        if "text" in mime or "subtitle" in mime or "caption" in mime or "vtt" in mime or "ttml" in mime:
+        if any(tok in mime for tok in ("text", "subtitle", "caption", "vtt", "ttml", "image")):
             continue
         kind = "audio" if "audio" in mime else "video"
         if kind in tracks:
@@ -445,6 +445,7 @@ async def _download_segment_track(
     progress_callback: Callable[[dict], None] | None = None,
     proxy: str | None = None,
     use_doh: bool = False,
+    quiet: bool = False,
 ) -> list[Path]:
     seg_dir.mkdir(parents=True, exist_ok=True)
     queue: asyncio.Queue[tuple[SegmentSpec, int]] = asyncio.Queue()
@@ -534,7 +535,7 @@ async def _download_segment_track(
     req_headers["Accept-Encoding"] = "identity"
 
     rep = resolve_reporter(reporter)
-    progress = rep.create_progress(spinner_name="line")
+    progress = rep.create_progress(disabled=quiet, spinner_name="line")
 
     try:
         with progress:
@@ -723,6 +724,7 @@ async def download_stream(
     progress_callback: Callable[[dict], None] | None = None,
     proxy: str | None = None,
     use_doh: bool = False,
+    quiet: bool = False,
 ) -> Path:
     """Download HLS (.m3u8) or DASH (.mpd) streams in parallel across all active interfaces."""
     rep = resolve_reporter(reporter)
@@ -832,6 +834,7 @@ async def download_stream(
             progress_callback=progress_callback,
             proxy=proxy,
             use_doh=use_doh,
+            quiet=quiet,
         )
         joined = seg_root / f"{kind}.joined.part"
         await asyncio.to_thread(_concat_files, seg_paths, joined)

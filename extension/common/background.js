@@ -19,6 +19,7 @@ const tabsWithBadgeOverride = new Set();
 let lastGlobalSpeedText = "";
 let webRequestHooked = false;
 let mediaSnifferEnabledCache = false;
+let mediaSnifferSettingLoaded = false;
 let snifferPermittedCache = false;
 
 async function hydrateSessionMediaState() {
@@ -244,12 +245,14 @@ async function recordMediaItem(tabId, urlStr, kind) {
 }
 
 function onBeforeMediaRequest(details) {
+  if (mediaSnifferSettingLoaded && !mediaSnifferEnabledCache) return;
   if (!mediaSnifferEnabledCache && !snifferPermittedCache) return;
   if (details.tabId < 0) return;
   if (!MEDIA_URL_RE.test(details.url)) return;
   getSettings()
     .then((settings) => {
       mediaSnifferEnabledCache = Boolean(settings.mediaSnifferEnabled);
+      mediaSnifferSettingLoaded = true;
       if (!settings.mediaSnifferEnabled) return;
       const m = details.url.match(MEDIA_URL_RE);
       const ext = m ? m[0].replace(/[^a-z0-9]/gi, "").toLowerCase() : "media";
@@ -278,6 +281,7 @@ if (chrome.webRequest?.onBeforeRequest) {
 chrome.storage?.onChanged?.addListener((changes, area) => {
   if (area === "local" && changes.mediaSnifferEnabled) {
     mediaSnifferEnabledCache = Boolean(changes.mediaSnifferEnabled.newValue);
+    mediaSnifferSettingLoaded = true;
   }
 });
 
@@ -285,6 +289,7 @@ async function initMediaSnifferIfPermitted() {
   try {
     const settings = await getSettings();
     mediaSnifferEnabledCache = Boolean(settings.mediaSnifferEnabled);
+    mediaSnifferSettingLoaded = true;
   } catch {}
   if (!chrome.permissions?.contains) return;
   try {

@@ -142,8 +142,11 @@ async def _flush_buffer(
     buf.clear()
     write_offset = chunk.written_end
     n = len(data)
-    await asyncio.shield(writer.write_at(write_offset, data))
-    await asyncio.shield(coordinator.record_written(chunk, write_offset, n))
+    async def _commit_write() -> None:
+        await writer.write_at(write_offset, data)
+        await coordinator.record_written(chunk, write_offset, n)
+
+    await asyncio.shield(_commit_write())
     if chunk.cap_reserved > 0:
         consumed = min(n, chunk.cap_reserved)
         chunk.cap_reserved -= consumed

@@ -1054,7 +1054,8 @@ class SpeedForgeDesktopApp:
     def run(self) -> None:
         daemon_thread = threading.Thread(target=self._run_daemon_thread, daemon=True)
         daemon_thread.start()
-        self._server_ready.wait(timeout=5.0)
+        if not self._server_ready.wait(timeout=5.0):
+            raise DownloadError("Timed out waiting for local queue daemon to start.")
         if self._daemon_error is not None:
             raise DownloadError(f"Failed to start local queue daemon: {self._daemon_error}") from self._daemon_error
 

@@ -569,17 +569,17 @@ def main() -> int:
     if args.benchmark:
         if sys.platform == "win32":
             asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
-        interfaces = resolve_requested_interfaces(
-            args.ips,
-            args.interfaces,
-            include_virtual=args.include_virtual,
-            include_ipv6=args.ipv6,
-        )
-        if not interfaces:
-            console.print("[red]Error:[/red] No active network interfaces found for benchmark.")
-            return 1
-        console.print(f"[cyan]Running bonding benchmark against:[/cyan] {args.benchmark_url}")
         try:
+            interfaces = resolve_requested_interfaces(
+                args.ips,
+                args.interfaces,
+                include_virtual=args.include_virtual,
+                include_ipv6=args.ipv6,
+            )
+            if not interfaces:
+                console.print("[red]Error:[/red] No active network interfaces found for benchmark.")
+                return 1
+            console.print(f"[cyan]Running bonding benchmark against:[/cyan] {args.benchmark_url}")
             result = asyncio.run(
                 run_bonding_benchmark(
                     interfaces,
@@ -627,19 +627,19 @@ def main() -> int:
         _ensure_stdio_handles()
         if not args.minimized and try_focus_running_instance(port=args.port):
             return 0
-        dl_dir = Path(args.download_dir) if args.download_dir else None
-        app = SpeedForgeTrayApp(
-            port=args.port,
-            download_dir=dl_dir,
-            max_jobs=args.max_jobs,
-            default_workers=args.workers,
-            auto_scale=not args.no_auto_scale,
-            backend=args.backend,
-            open_browser=args.open_browser,
-            start_minimized=args.minimized,
-            schedule_window_override=args.schedule,
-        )
         try:
+            dl_dir = Path(args.download_dir) if args.download_dir else None
+            app = SpeedForgeTrayApp(
+                port=args.port,
+                download_dir=dl_dir,
+                max_jobs=args.max_jobs,
+                default_workers=args.workers,
+                auto_scale=not args.no_auto_scale,
+                backend=args.backend,
+                open_browser=args.open_browser,
+                start_minimized=args.minimized,
+                schedule_window_override=args.schedule,
+            )
             app.run()
         except DownloadError as exc:
             console.print(f"[red]Desktop GUI error:[/red] {exc}")

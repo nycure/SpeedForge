@@ -1751,9 +1751,13 @@
       }
     }
 
-    function renderWebIfaceCheckboxes(ifaces) {
+    function renderWebIfaceCheckboxes(ifaces, overrideAllowed = null) {
       const box = document.getElementById("webIfaceChecks");
-      const sig = ifaces.map(i => `${i.name}|${i.ip}`).join(",");
+      const hasOverride = Array.isArray(overrideAllowed);
+      const allowKey = hasOverride
+        ? "job:" + overrideAllowed.map(n => String(n).toLowerCase()).sort().join(",")
+        : "global";
+      const sig = `${allowKey}||` + ifaces.map(i => `${i.name}|${i.ip}`).join(",");
       if (sig === lastWebIfacesSig) return;
       lastWebIfacesSig = sig;
       box.innerHTML = "";
@@ -1761,6 +1765,9 @@
         box.textContent = "No active adapters detected";
         return;
       }
+      const allowSet = hasOverride
+        ? new Set(overrideAllowed.map(n => String(n).toLowerCase()))
+        : null;
       for (const iface of ifaces) {
         const lbl = document.createElement("label");
         lbl.className = "check-row";
@@ -1769,9 +1776,10 @@
         cb.type = "checkbox";
         cb.dataset.name = iface.name;
         cb.dataset.ip = iface.ip;
-        cb.checked = !disabledWebIfaces.has(iface.name.toLowerCase());
+        const low = iface.name.toLowerCase();
+        cb.checked = hasOverride ? (allowSet.size === 0 || allowSet.has(low)) : !disabledWebIfaces.has(low);
         cb.onchange = () => {
-          const low = iface.name.toLowerCase();
+          if (hasOverride) return;
           if (cb.checked) disabledWebIfaces.delete(low);
           else disabledWebIfaces.add(low);
         };
@@ -1914,7 +1922,12 @@
       document.getElementById("addStartBtn").textContent = existingJob ? "Confirm & Start" : "Start Download";
       document.getElementById("addMsg").textContent = "";
       document.getElementById("browseDirBtn").style.display = currentHealth.has_folder_picker === false ? "none" : "inline-flex";
-      renderWebIfaceCheckboxes(lastIfaces);
+      renderWebIfaceCheckboxes(
+        lastIfaces,
+        existingJob && Array.isArray(existingJob.allowed_interfaces)
+          ? existingJob.allowed_interfaces
+          : null
+      );
       document.getElementById("addModal").classList.add("open");
       setTimeout(() => (existingJob ? document.getElementById("filenameInput") : urlInp).focus(), 30);
     }

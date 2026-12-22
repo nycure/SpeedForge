@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import shutil
 import subprocess
 import sys
@@ -53,7 +54,7 @@ def safe_extract_archive(archive_path: Path, dest_dir: Path | None = None) -> Pa
                 cur = resolved_root
                 for part in parts:
                     cur = cur / part
-                    key = str(cur)
+                    key = os.path.normcase(str(cur))
                     if key in symlink_map:
                         cur = symlink_map[key]
                 member_path = cur.resolve()
@@ -67,7 +68,7 @@ def safe_extract_archive(archive_path: Path, dest_dir: Path | None = None) -> Pa
                         raise DownloadError(
                             f"Blocked unsafe tar symlink target: {member.name} -> {member.linkname}"
                         )
-                    symlink_map[str(member_path)] = link_target
+                    symlink_map[os.path.normcase(str(member_path))] = link_target
                 elif member.islnk():
                     # Hardlink targets in tarfile are relative to the extraction root, NOT member_path.parent
                     if Path(member.linkname).is_absolute():
@@ -195,7 +196,12 @@ def get_windows_autostart_command(exe_path: Path | None = None) -> str:
             return f'"{cur}" {flag}'
         return f'"{cur}" --tray'
     root_gui = Path(__file__).resolve().parent.parent / "speedforge_gui.py"
-    return f'"{sys.executable}" "{root_gui}" --minimized'
+    if root_gui.exists():
+        return f'"{sys.executable}" "{root_gui}" --minimized'
+    gui_cmd = shutil.which("speedforge-gui")
+    if gui_cmd:
+        return f'"{gui_cmd}" --minimized'
+    return f'"{sys.executable}" -m speedforge_cli.main --tray --minimized'
 
 
 def get_windows_autostart(*, reg_module=None) -> bool:

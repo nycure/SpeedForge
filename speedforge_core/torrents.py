@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 import contextlib
+import hashlib
 import importlib.util
 from pathlib import Path
 import time
@@ -13,8 +14,6 @@ from .storage import safe_unlink
 
 
 def _resume_file_for(output_dir: Path, target: str) -> Path:
-    import hashlib
-
     key = hashlib.sha256(target.strip().encode("utf-8", errors="ignore")).hexdigest()[:16]
     return output_dir / f".speedforge_{key}.fastresume"
 

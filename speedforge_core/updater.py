@@ -99,8 +99,6 @@ def parse_release_payload(payload: dict, current_version: str = APP_VERSION) -> 
     sha_asset_url: str | None = None
     if asset_name:
         sha_asset_url = sha_urls.get(f"{asset_name.lower()}.sha256") or checksums_url
-    if sha_asset_url is None and sha_urls:
-        sha_asset_url = next(iter(sha_urls.values()))
 
     expected_sha256: str | None = None
     # Match strictly on the asset-named line first; only accept a single bare hash when no sidecar exists

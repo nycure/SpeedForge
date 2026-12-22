@@ -108,6 +108,7 @@ async def run_batch_downloads(
                         progress_callback=download_kwargs.get("progress_callback"),
                         proxy=download_kwargs.get("proxy"),
                         use_doh=download_kwargs.get("use_doh", False),
+                        quiet=True if concurrent else download_kwargs.get("quiet", False),
                     )
                 else:
                     dl_kw = {
