@@ -5,13 +5,33 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build and smoke-test only (do not create a Draft GitHub Release)"
+        required: false
+        type: boolean
+        default: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  verify-tests:
+    uses: ./.github/workflows/tests.yml
+
+  verify-extensions:
+    uses: ./.github/workflows/extension-lint.yml
+
+  verify-packaging:
+    uses: ./.github/workflows/ci-checks.yml
+    with:
+      expected_tag: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+
   build-windows:
+    needs: [verify-tests, verify-extensions, verify-packaging]
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -25,16 +45,12 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt pytest pyinstaller
+          pip install -r requirements.txt pyinstaller
 
       - name: Install optional libtorrent wheel for torrent support
         continue-on-error: true
         run: |
           pip install libtorrent
-
-      - name: Run full test suite
-        run: |
-          python -m pytest -v
 
       - name: Install Inno Setup 6
         run: |
@@ -68,11 +84,13 @@ jobs:
           & "$env:LocalAppData\Programs\SpeedForge\SpeedForge.exe" --list-interfaces
           & "$env:LocalAppData\SpeedForgeCompanion\SpeedForgeCompanion.exe" --version
 
-      - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+      - name: Upload release assets artifact
+        uses: actions/upload-artifact@v4
         with:
-          files: |
+          name: release-assets
+          if-no-files-found: error
+          retention-days: 7
+          path: |
             dist/SpeedForge-Setup-${{ steps.meta.outputs.version }}-win64.exe
             dist/SpeedForge-Setup-${{ steps.meta.outputs.version }}-win64.exe.sha256
             dist/SpeedForge-Portable-${{ steps.meta.outputs.version }}-win64.zip
@@ -84,5 +102,82 @@ jobs:
             dist/SpeedForge-Extension-Chromium-${{ steps.meta.outputs.version }}.zip
             dist/SpeedForge-Extension-Firefox-${{ steps.meta.outputs.version }}.zip
             dist/SHA256SUMS.txt
+            dist/RELEASE_NOTES.md
+
+      - name: Upload MSIX staging bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: msix-staging
+          if-no-files-found: error
+          retention-days: 1
+          path: dist/SpeedForge/**
+
+  build-msix:
+    needs: [build-windows]
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Pillow for MSIX asset generation
+        run: pip install Pillow
+
+      - name: Download MSIX staging bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: msix-staging
+          path: build/msix_input
+
+      - name: Build unsigned MSIX package (non-blocking)
+        id: msix_pack
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          .\packaging\build_msix.ps1 -Version "${{ needs.build-windows.outputs.version }}" -SourceDir "build\msix_input"
+
+      - name: Upload unsigned MSIX artifact
+        if: steps.msix_pack.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: msix-asset
+          if-no-files-found: warn
+          retention-days: 7
+          path: dist/SpeedForge-${{ needs.build-windows.outputs.version }}.msix
+
+  github-release:
+    needs: [build-windows, build-msix]
+    if: always() && needs.build-windows.result == 'success' && startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified release assets
+        uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: release_out
+
+      - name: Download unsigned MSIX asset (if built)
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: msix-asset
+          path: release_out
+
+      - name: Move release notes out of upload glob
+        run: |
+          mkdir -p notes
+          mv release_out/RELEASE_NOTES.md notes/RELEASE_NOTES.md
+
+      - name: Create Draft GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
           generate_release_notes: true
-          body_path: dist/RELEASE_NOTES.md
+          body_path: notes/RELEASE_NOTES.md
+          files: release_out/*

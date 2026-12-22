@@ -15,6 +15,7 @@ on:
       - "pyproject.toml"
       - "speedforge_core/models.py"
   workflow_dispatch:
+  workflow_call:
 
 jobs:
   validate-extensions:
