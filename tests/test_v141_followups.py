@@ -209,8 +209,10 @@ def test_issue20_autostart_fallback_when_source_gui_missing(monkeypatch):
 
 
 def test_issue20_cli_benchmark_and_tray_catch_download_error(monkeypatch):
-    import speedforge_cli.main as cli_main
-    import speedforge_desktop.tray as tray_mod
+    import importlib
+
+    cli_main = importlib.import_module("speedforge_cli.main")
+    tray_mod = importlib.import_module("speedforge_desktop.tray")
 
     def raise_err(*args, **kwargs):
         raise DownloadError("bad interface")
