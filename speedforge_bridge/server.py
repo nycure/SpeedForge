@@ -63,12 +63,14 @@ from speedforge_core.torrents import download_torrent, is_libtorrent_available, 
 from speedforge_core.updater import (
     check_for_updates,
     download_and_verify_update,
+    get_private_update_dir,
     is_msix_package,
     launch_installer,
     resolve_update_sha256,
 )
 
 DEFAULT_SERVER_PORT = 9742
+MAX_SSE_CLIENTS = 32
 _SENSITIVE_HEADERS = frozenset({"cookie", "authorization", "proxy-authorization"})
 _DANGEROUS_STARTFILE_EXTS = frozenset(
     {
@@ -110,10 +112,12 @@ def load_or_create_server_token(state_dir: Path) -> str:
             pass
     tok = secrets.token_hex(32)
     save_meta_atomic(token_file, {"token": tok, "created_at": time.time()})
+    with contextlib.suppress(OSError):
+        os.chmod(token_file, 0o600)
     return tok
 
 
-def _is_allowed_origin(origin: str | None) -> bool:
+def _is_allowed_origin(origin: str | None, *, expected_port: int | None = None) -> bool:
     if not origin:
         return True
     low = origin.strip().lower()
@@ -123,12 +127,58 @@ def _is_allowed_origin(origin: str | None) -> bool:
         parsed = urlparse(origin.strip())
     except ValueError:
         return False
-    if parsed.scheme.lower() not in ("http", "https"):
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https"):
         return False
     if parsed.username or parsed.password:
         return False
     host = (parsed.hostname or "").lower()
-    return host in ("127.0.0.1", "localhost", "::1")
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        return False
+    if expected_port and expected_port > 0:
+        origin_port = parsed.port or (443 if scheme == "https" else 80)
+        if origin_port != expected_port:
+            return False
+    return True
+
+
+def _is_allowed_host(host_header: str | None, *, bound_host: str = "127.0.0.1", expected_port: int | None = None) -> bool:
+    if not host_header:
+        return True
+    raw = host_header.strip()
+    if not raw or any(ch in raw for ch in ("/", "\\", "@", " ")):
+        return False
+    try:
+        parsed = urlparse(f"http://{raw}")
+    except ValueError:
+        return False
+    host = (parsed.hostname or "").lower()
+    allowed_hosts = {"127.0.0.1", "localhost", "::1", (bound_host or "").lower()}
+    if host not in allowed_hosts:
+        return False
+    if expected_port and expected_port > 0 and parsed.port is not None and parsed.port != expected_port:
+        return False
+    return True
+
+
+def _is_private_or_loopback_url(url: str) -> bool:
+    import ipaddress
+
+    host = (urlparse((url or "").strip()).hostname or "").strip().lower()
+    if not host or host in ("localhost", "ip6-localhost"):
+        return True
+    try:
+        addr = ipaddress.ip_address(host)
+        return (
+            addr.is_private
+            or addr.is_loopback
+            or addr.is_link_local
+            or addr.is_unspecified
+            or addr.is_multicast
+            or addr.is_reserved
+        )
+    except ValueError:
+        return False
 
 
 @dataclass
@@ -280,9 +330,11 @@ class DownloadQueueServer:
         clipboard_set_handler: Callable[[bool], None] | None = None,
         schedule_window_override: str | None = None,
         now_fn: Callable[[], datetime] | None = None,
+        allow_private_benchmark: bool = False,
     ) -> None:
         self.host = host
         self.port = port
+        self.allow_private_benchmark = bool(allow_private_benchmark)
         self.state_dir = (state_dir or (Path.home() / ".dual_dl")).resolve()
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.settings: AppSettings = load_settings(
@@ -477,8 +529,10 @@ class DownloadQueueServer:
 
     @web.middleware
     async def _cors_and_auth_middleware(self, request: web.Request, handler):
+        if not _is_allowed_host(request.headers.get("Host"), bound_host=self.host, expected_port=self.port):
+            return web.json_response({"error": "Host not allowed"}, status=403)
         origin = request.headers.get("Origin")
-        if not _is_allowed_origin(origin):
+        if not _is_allowed_origin(origin, expected_port=self.port):
             return web.json_response({"error": "Origin not allowed"}, status=403)
 
         cors_headers = {}
@@ -568,6 +622,19 @@ class DownloadQueueServer:
         return web.Response(
             text=html_path.read_text(encoding="utf-8"),
             content_type="text/html",
+            headers={
+                "X-Frame-Options": "DENY",
+                "X-Content-Type-Options": "nosniff",
+                "Referrer-Policy": "no-referrer",
+                "Content-Security-Policy": (
+                    "default-src 'self'; "
+                    "script-src 'self' 'unsafe-inline'; "
+                    "style-src 'self' 'unsafe-inline'; "
+                    "connect-src 'self'; "
+                    "img-src 'self' data:; "
+                    "frame-ancestors 'none'"
+                ),
+            },
         )
 
     async def _handle_updates(self, request: web.Request) -> web.Response:
@@ -630,9 +697,15 @@ class DownloadQueueServer:
             candidates = self._get_candidates()
             if not candidates:
                 return web.json_response({"error": "No active network interfaces"}, status=503)
-            dl_path = await download_and_verify_update(info, self.download_dir, candidates)
+            expected_sha = await resolve_update_sha256(info)
+            dl_path = await download_and_verify_update(
+                info,
+                get_private_update_dir(),
+                candidates,
+                expected_sha256=expected_sha,
+            )
             if auto_launch:
-                launch_installer(dl_path)
+                launch_installer(dl_path, expected_sha256=expected_sha)
             return web.json_response(
                 {
                     "ok": True,
@@ -668,6 +741,11 @@ class DownloadQueueServer:
         parsed = urlparse(url)
         if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
             return web.json_response({"error": "Benchmark URL must be http:// or https://"}, status=400)
+        if not self.allow_private_benchmark and _is_private_or_loopback_url(url):
+            return web.json_response(
+                {"error": "Benchmark URL cannot target loopback or private network addresses"},
+                status=400,
+            )
         duration_sec = float(body.get("duration_sec", 4.0) or 4.0)
         candidates = self._get_candidates()
         if not candidates:
@@ -1277,13 +1355,15 @@ class DownloadQueueServer:
         return web.json_response({"deleted": job.id})
 
     async def _handle_events(self, request: web.Request) -> web.StreamResponse:
+        if len(self._sse_clients) >= MAX_SSE_CLIENTS:
+            return web.json_response({"error": "Too many SSE subscribers"}, status=429)
         headers = {
             "Content-Type": "text/event-stream",
             "Cache-Control": "no-cache",
             "Connection": "keep-alive",
         }
         origin = request.headers.get("Origin")
-        if origin and _is_allowed_origin(origin):
+        if origin and _is_allowed_origin(origin, expected_port=self.port):
             headers["Access-Control-Allow-Origin"] = origin
             headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
             headers["Access-Control-Allow-Methods"] = "GET, POST, DELETE, OPTIONS"

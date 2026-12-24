@@ -128,6 +128,16 @@ def load_settings(
                 loaded = AppSettings.from_dict(raw)
                 if fallback_download_dir is not None and "default_download_dir" not in raw:
                     loaded.default_download_dir = str(default_dl)
+                else:
+                    raw_dir = str(loaded.default_download_dir or "").strip()
+                    unsafe = (
+                        not raw_dir
+                        or "\x00" in raw_dir
+                        or raw_dir.startswith(("\\\\", "//"))
+                        or _is_sensitive_save_dir(Path(raw_dir).expanduser())
+                    )
+                    if unsafe:
+                        loaded.default_download_dir = str(default_dl)
                 return loaded
         except (OSError, json.JSONDecodeError, ValueError, TypeError):
             pass

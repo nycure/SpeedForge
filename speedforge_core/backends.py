@@ -4,8 +4,36 @@ import asyncio
 from collections.abc import AsyncIterator, Mapping
 import contextlib
 import importlib.util
+import ipaddress
 import socket
 from urllib.parse import urljoin, urlparse, urlunparse
+
+SENSITIVE_REQUEST_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie"})
+
+
+def url_origin(url: str) -> tuple[str, str, int]:
+    p = urlparse((url or "").strip())
+    scheme = p.scheme.lower()
+    host = (p.hostname or "").lower()
+    port = p.port or (443 if scheme == "https" else 80)
+    return scheme, host, port
+
+
+def is_ip_literal_url(url: str) -> bool:
+    host = (urlparse((url or "").strip()).hostname or "").strip()
+    if not host:
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        return False
+
+
+def strip_sensitive_headers(headers: dict[str, str] | None) -> dict[str, str]:
+    if not headers:
+        return {}
+    return {k: v for k, v in headers.items() if k.lower() not in SENSITIVE_REQUEST_HEADERS}
 
 import aiohttp
 import aiohttp.abc
@@ -165,6 +193,7 @@ class AiohttpBackendSession(BackendSession):
         resolver: aiohttp.abc.AbstractResolver | None = None,
         connect_timeout: float = 15.0,
         proxy: str | None = None,
+        unsafe_cookies: bool = False,
     ) -> None:
         self._proxy: str | None = None
         if proxy:
@@ -198,7 +227,7 @@ class AiohttpBackendSession(BackendSession):
             connector=connector,
             headers=headers,
             timeout=timeout,
-            cookie_jar=aiohttp.CookieJar(unsafe=True),
+            cookie_jar=aiohttp.CookieJar(unsafe=bool(unsafe_cookies)),
         )
 
     @contextlib.asynccontextmanager
@@ -587,6 +616,7 @@ def create_backend_session(
     proxy: str | None = None,
     per_iface_dns: bool = False,
     use_doh: bool = False,
+    unsafe_cookies: bool = False,
 ) -> BackendSession:
     key = backend_name.lower()
     if key in ("auto", "aiohttp"):
@@ -599,6 +629,7 @@ def create_backend_session(
             resolver=resolver,
             connect_timeout=connect_timeout,
             proxy=proxy,
+            unsafe_cookies=unsafe_cookies,
         )
     if key == "h2":
         return HttpxH2BackendSession(

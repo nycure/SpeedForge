@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from dataclasses import dataclass
 import json
 import os
@@ -320,10 +321,26 @@ async def download_and_verify_update(
     return final_path
 
 
-def launch_installer(installer_path: Path, *, dry_run: bool = False) -> list[str]:
-    """Launch a downloaded Windows setup installer cleanly."""
+def get_private_update_dir() -> Path:
+    """Return a private per-user staging directory for downloaded update installers."""
+    upd_dir = (Path.home() / ".dual_dl" / "updates").resolve()
+    upd_dir.mkdir(parents=True, exist_ok=True)
+    with contextlib.suppress(OSError):
+        os.chmod(upd_dir, 0o700)
+    return upd_dir
+
+
+def launch_installer(
+    installer_path: Path,
+    *,
+    dry_run: bool = False,
+    expected_sha256: str | None = None,
+) -> list[str]:
+    """Launch a downloaded Windows setup installer cleanly, re-verifying SHA-256 if provided."""
     if not installer_path.exists():
         raise DownloadError(f"Installer file not found: {installer_path}")
+    if expected_sha256 and not verify_update_sha256(installer_path, expected_sha256):
+        raise DownloadError(f"Installer integrity check failed before launch: {installer_path.name}")
     cmd = [str(installer_path)]
     if not dry_run and sys.platform == "win32":
         subprocess.Popen(cmd)

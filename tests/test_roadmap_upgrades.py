@@ -350,6 +350,7 @@ def test_benchmark_history_and_server_endpoints(tmp_path):
             download_dir=tmp_path / "dl",
             candidates_override=[InterfaceInfo("Wi-Fi", "127.0.0.1", 300)],
             notify=False,
+            allow_private_benchmark=True,
         )
         s_port = await srv.start()
         try:

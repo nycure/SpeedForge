@@ -1071,14 +1071,16 @@ class SettingsDialog:
             candidates = self.server._get_candidates()
             if not candidates:
                 raise DownloadError("No active network adapters available")
+            from speedforge_core.updater import get_private_update_dir
+
             dl_path = await download_and_verify_update(
                 info,
-                self.server.download_dir,
+                get_private_update_dir(),
                 candidates,
                 expected_sha256=expected_sha,
             )
             self.app.enqueue_ui("status_msg", f"Verified v{info.latest_version} installer: {dl_path.name}")
-            launch_installer(dl_path)
+            launch_installer(dl_path, expected_sha256=expected_sha)
         except Exception as exc:
             self.app.enqueue_ui("status_msg", f"Update download failed: {exc}")
 

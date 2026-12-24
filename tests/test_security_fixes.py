@@ -5,18 +5,27 @@ import zipfile
 
 import pytest
 
-from speedforge_bridge.server import DownloadJob
+from speedforge_bridge.server import (
+    DownloadJob,
+    _is_allowed_host,
+    _is_allowed_origin,
+    _is_private_or_loopback_url,
+)
+from speedforge_core.backends import is_ip_literal_url, strip_sensitive_headers
 from speedforge_core.batch import _resolve_batch_output, parse_batch_file
 from speedforge_core.models import DownloadError
 from speedforge_core.post_actions import MAX_ARCHIVE_MEMBERS, safe_extract_archive
 from speedforge_core.resolver import build_dns_query
-from speedforge_core.settings import validate_save_dir
+from speedforge_core.settings import load_settings, validate_save_dir
+from speedforge_core.storage import save_meta_atomic
 from speedforge_core.streams import (
     MAX_DASH_SEGMENTS,
     _strip_auth_headers_if_cross_origin,
+    _validate_stream_resource_url,
     parse_dash_mpd,
 )
-from speedforge_core.updater import parse_release_payload
+from speedforge_core.torrents import _validate_torrent_url
+from speedforge_core.updater import launch_installer, parse_release_payload
 
 
 def test_batch_output_blocks_traversal_and_unc(tmp_path: Path):
@@ -146,3 +155,61 @@ def test_dns_query_txid_bounds():
     tid, pkt = build_dns_query("example.com")
     assert 0 <= tid <= 0xFFFF
     assert len(pkt) > 12
+
+
+def test_bridge_host_origin_and_benchmark_guards():
+    assert _is_allowed_origin("http://127.0.0.1:9742", expected_port=9742) is True
+    assert _is_allowed_origin("http://127.0.0.1:5555", expected_port=9742) is False
+    assert _is_allowed_origin("chrome-extension://abcdefghijklmnop", expected_port=9742) is True
+
+    assert _is_allowed_host("127.0.0.1:9742", expected_port=9742) is True
+    assert _is_allowed_host("localhost:9742", expected_port=9742) is True
+    assert _is_allowed_host("evil.rebind.test:9742", expected_port=9742) is False
+    assert _is_allowed_host("127.0.0.1:1234", expected_port=9742) is False
+
+    assert _is_private_or_loopback_url("http://127.0.0.1:9742/a") is True
+    assert _is_private_or_loopback_url("http://169.254.169.254/latest/meta-data") is True
+    assert _is_private_or_loopback_url("http://192.168.1.1/file.bin") is True
+    assert _is_private_or_loopback_url("https://proof.ovh.net/files/10Mb.dat") is False
+
+
+def test_backends_ip_literal_and_header_strip():
+    assert is_ip_literal_url("http://127.0.0.1:8080/a") is True
+    assert is_ip_literal_url("https://example.com/a") is False
+    stripped = strip_sensitive_headers({"Authorization": "x", "Cookie": "a=1", "Accept": "*/*"})
+    assert stripped == {"Accept": "*/*"}
+
+
+def test_stream_and_torrent_url_validation():
+    _validate_stream_resource_url("https://cdn.example.com/key.bin", origin_url="https://example.com/m.m3u8", is_key=True)
+    with pytest.raises(DownloadError, match="downgrade"):
+        _validate_stream_resource_url("http://cdn.example.com/key.bin", origin_url="https://example.com/m.m3u8", is_key=True)
+    with pytest.raises(DownloadError, match="scheme"):
+        _validate_stream_resource_url("file:///C:/Windows/win.ini")
+
+    _validate_torrent_url("https://example.com/test.torrent")
+    with pytest.raises(DownloadError, match="scheme"):
+        _validate_torrent_url("file:///C:/test.torrent")
+
+
+def test_save_meta_atomic_cleans_unique_tmp_and_load_settings_sanitizes(tmp_path: Path):
+    target = tmp_path / "meta.json"
+    save_meta_atomic(target, {"ok": True})
+    assert target.exists()
+    assert not list(tmp_path.glob("*.tmp"))
+
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    (state_dir / "settings.json").write_text(
+        '{"default_download_dir": "\\\\\\\\evil\\\\share"}', encoding="utf-8"
+    )
+    fallback = tmp_path / "SafeDL"
+    loaded = load_settings(state_dir, fallback_download_dir=fallback)
+    assert loaded.default_download_dir == str(fallback.resolve())
+
+
+def test_launch_installer_rechecks_sha256(tmp_path: Path):
+    inst = tmp_path / "setup.exe"
+    inst.write_bytes(b"legit-bytes")
+    with pytest.raises(DownloadError, match="integrity check failed"):
+        launch_installer(inst, dry_run=True, expected_sha256="0" * 64)

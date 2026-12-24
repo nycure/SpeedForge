@@ -15,7 +15,7 @@ from .adapter_stats import (
     record_adapter_stats,
     resolve_iface_byte_cap,
 )
-from .backends import create_backend_session
+from .backends import create_backend_session, is_ip_literal_url, strip_sensitive_headers, url_origin
 from .hotplug import _try_hotplug_interfaces
 from .interfaces import detect_interfaces
 from .models import (
@@ -662,22 +662,8 @@ async def download_file(
                         k.lower() == "user-agent" for k in custom_headers
                     ):
                         iface_headers["User-Agent"] = iface_probe.effective_user_agent
-                    session = create_backend_session(
-                        iface_probe.effective_backend,
-                        iface=iface,
-                        limit=effective_max,
-                        ssl_setting=ssl_setting,
-                        timeout_sec=timeout_sec,
-                        headers=iface_headers,
-                        resolver=iface_resolver,
-                        proxy=proxy,
-                        per_iface_dns=per_iface_dns and not proxy,
-                        use_doh=use_doh,
-                    )
                     mirror_targets: list[MirrorTarget] = []
                     for _, m_probe in per_iface_mirrors.get(iface.ip, [(iface, iface_probe)]):
-                        if m_probe.cookies:
-                            session.update_cookies(m_probe.cookies)
                         mirror_targets.append(
                             MirrorTarget(
                                 source_url=m_probe.source_url or url,
@@ -685,6 +671,35 @@ async def download_file(
                                 cookies=dict(m_probe.cookies),
                             )
                         )
+                    primary_origin = url_origin(iface_probe.final_url)
+                    has_cross_origin_mirror = any(
+                        url_origin(m.final_url) != primary_origin for m in mirror_targets
+                    )
+                    session_headers = (
+                        strip_sensitive_headers(iface_headers)
+                        if has_cross_origin_mirror
+                        else iface_headers
+                    )
+                    allow_unsafe_cookies = any(
+                        is_ip_literal_url(u)
+                        for u in [url, iface_probe.final_url, *(m.final_url for m in mirror_targets)]
+                    )
+                    session = create_backend_session(
+                        iface_probe.effective_backend,
+                        iface=iface,
+                        limit=effective_max,
+                        ssl_setting=ssl_setting,
+                        timeout_sec=timeout_sec,
+                        headers=session_headers,
+                        resolver=iface_resolver,
+                        proxy=proxy,
+                        per_iface_dns=per_iface_dns and not proxy,
+                        use_doh=use_doh,
+                        unsafe_cookies=allow_unsafe_cookies,
+                    )
+                    for m_target in mirror_targets:
+                        if m_target.cookies and url_origin(m_target.final_url) == primary_origin:
+                            session.update_cookies(m_target.cookies)
                     scaler = BDPScaler(
                         initial_workers=init_w,
                         max_workers=effective_max,

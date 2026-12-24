@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import tempfile
 import threading
 import time
 from urllib.parse import unquote, urlparse
@@ -304,14 +305,24 @@ def load_meta(meta_path: Path) -> dict | None:
 
 
 def save_meta_atomic(meta_path: Path, state: dict) -> None:
-    tmp_path = meta_path.with_name(meta_path.name + ".tmp")
     payload = json.dumps(state, indent=2)
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        f.write(payload)
-        f.flush()
-        with contextlib.suppress(OSError):
-            os.fsync(f.fileno())
-    safe_replace(tmp_path, meta_path)
+    meta_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, raw_tmp = tempfile.mkstemp(
+        dir=str(meta_path.parent),
+        prefix=f".{meta_path.name}.",
+        suffix=".tmp",
+    )
+    tmp_path = Path(raw_tmp)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(payload)
+            f.flush()
+            with contextlib.suppress(OSError):
+                os.fsync(f.fileno())
+        safe_replace(tmp_path, meta_path)
+    except Exception:
+        safe_unlink(tmp_path)
+        raise
 
 
 def validate_resume(

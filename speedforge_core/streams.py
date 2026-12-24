@@ -116,6 +116,16 @@ def _strip_auth_headers_if_cross_origin(
     return {k: v for k, v in headers.items() if k.lower() not in sensitive}
 
 
+def _validate_stream_resource_url(target_url: str, *, origin_url: str | None = None, is_key: bool = False) -> None:
+    parsed = urlparse(target_url)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https") or not parsed.netloc:
+        raise DownloadError(f"Blocked unsafe stream resource URL scheme: {target_url!r}")
+    if is_key and origin_url:
+        if urlparse(origin_url).scheme.lower() == "https" and scheme == "http":
+            raise DownloadError(f"Blocked HTTPS-to-HTTP downgrade for stream key URI: {target_url!r}")
+
+
 async def _fetch_bytes(
     session: BackendSession,
     url: str,
@@ -488,6 +498,7 @@ async def _download_segment_track(
     proxy: str | None = None,
     use_doh: bool = False,
     quiet: bool = False,
+    origin_url: str = "",
 ) -> list[Path]:
     seg_dir.mkdir(parents=True, exist_ok=True)
     queue: asyncio.Queue[tuple[SegmentSpec, int]] = asyncio.Queue()
@@ -510,7 +521,13 @@ async def _download_segment_track(
     key_lock = asyncio.Lock()
     failures: list[str] = []
     sessions: list[BackendSession] = []
+    cross_origin_sessions: dict[tuple[str, str, int], list[BackendSession]] = {}
+    cross_origin_lock = asyncio.Lock()
     resolvers: list[InterfaceAwareResolver] = []
+    primary_origin = _url_origin(origin_url) if origin_url else None
+    has_sensitive_req_headers = any(
+        k.lower() in ("authorization", "proxy-authorization", "cookie") for k in headers
+    )
     iface_bytes: dict[str, int] = {i.name: 0 for i in ifaces}
     iface_last_bytes: dict[str, int] = {i.name: 0 for i in ifaces}
     iface_last_rate_t: dict[str, float] = {i.name: time.monotonic() for i in ifaces}
@@ -610,6 +627,35 @@ async def _download_segment_track(
                     progress.add_task(f"[cyan]{iface.short_name} ({iface.ip})", total=None)
                 )
 
+            async def _get_sessions_for_url(target_url: str, primary_sess: BackendSession) -> list[BackendSession]:
+                if not primary_origin or not has_sensitive_req_headers:
+                    return [primary_sess] + [s for s in sessions if s is not primary_sess]
+                tgt_origin = _url_origin(target_url)
+                if tgt_origin == primary_origin:
+                    return [primary_sess] + [s for s in sessions if s is not primary_sess]
+                async with cross_origin_lock:
+                    pool = cross_origin_sessions.get(tgt_origin)
+                    if pool is None:
+                        safe_hdrs = _strip_auth_headers_if_cross_origin(req_headers, origin_url, target_url) or {}
+                        pool = []
+                        for i_obj, r_obj in zip(ifaces, resolvers + [None] * max(0, len(ifaces) - len(resolvers))):
+                            pool.append(
+                                create_backend_session(
+                                    backend,
+                                    iface=i_obj,
+                                    limit=workers_per_iface,
+                                    ssl_setting=ssl_setting,
+                                    timeout_sec=timeout_sec,
+                                    headers=safe_hdrs,
+                                    resolver=r_obj,
+                                    proxy=proxy,
+                                    per_iface_dns=per_iface_dns,
+                                    use_doh=use_doh,
+                                )
+                            )
+                        cross_origin_sessions[tgt_origin] = pool
+                return pool
+
             async def seg_worker(sess: BackendSession, iface_obj: InterfaceInfo, iface_tid) -> None:
                 nonlocal done_segs, total_bytes_done
                 while not failures:
@@ -634,16 +680,21 @@ async def _download_segment_track(
                     except asyncio.QueueEmpty:
                         return
                     try:
-                        raw = await _fetch_bytes(sess, seg.url, seg.byte_range)
+                        _validate_stream_resource_url(seg.url, origin_url=origin_url or None, is_key=False)
+                        seg_pool = await _get_sessions_for_url(seg.url, sess)
+                        raw = await _fetch_bytes(seg_pool[0], seg.url, seg.byte_range)
                         if seg.key_uri:
+                            _validate_stream_resource_url(seg.key_uri, origin_url=origin_url or None, is_key=True)
                             async with key_lock:
                                 if seg.key_uri not in key_cache:
                                     # Try primary session first, then fail over to alternate adapters
-                                    ordered_sessions = [sess] + [s for s in sessions if s is not sess]
+                                    ordered_sessions = await _get_sessions_for_url(seg.key_uri, sess)
                                     key_err: Exception | None = None
                                     for ks in ordered_sessions:
                                         try:
-                                            key_cache[seg.key_uri] = await _fetch_bytes(ks, seg.key_uri)
+                                            key_cache[seg.key_uri] = await _fetch_bytes(
+                                                ks, seg.key_uri, max_bytes=1024 * 1024
+                                            )
                                             key_err = None
                                             break
                                         except Exception as exc_k:
@@ -727,6 +778,10 @@ async def _download_segment_track(
     finally:
         for s in sessions:
             await s.close()
+        for pool in cross_origin_sessions.values():
+            for s in pool:
+                with contextlib.suppress(Exception):
+                    await s.close()
         for r in resolvers:
             with contextlib.suppress(Exception):
                 await r.close()
@@ -832,12 +887,56 @@ async def download_stream(
         )
         try:
             if v_url != manifest_final_url:
-                v_text = (await _fetch_bytes(sess, v_url)).decode("utf-8", errors="replace")
+                _validate_stream_resource_url(v_url, origin_url=manifest_final_url)
+                v_sess = sess
+                close_v = False
+                if _url_origin(v_url) != _url_origin(manifest_final_url):
+                    v_sess = create_backend_session(
+                        backend,
+                        iface=manifest_iface,
+                        limit=2,
+                        ssl_setting=ssl_setting,
+                        timeout_sec=timeout_sec,
+                        headers=_strip_auth_headers_if_cross_origin(req_headers, manifest_final_url, v_url) or {},
+                        proxy=proxy,
+                        per_iface_dns=per_iface_dns,
+                        use_doh=use_doh,
+                    )
+                    close_v = True
+                try:
+                    v_text = (
+                        await _fetch_bytes(v_sess, v_url, max_bytes=MAX_MANIFEST_BYTES)
+                    ).decode("utf-8", errors="replace")
+                finally:
+                    if close_v:
+                        await v_sess.close()
             else:
                 v_text = manifest_text
             tracks["video"] = parse_hls_media_playlist(v_text, v_url)
             if a_url:
-                a_text = (await _fetch_bytes(sess, a_url)).decode("utf-8", errors="replace")
+                _validate_stream_resource_url(a_url, origin_url=manifest_final_url)
+                a_sess = sess
+                close_a = False
+                if _url_origin(a_url) != _url_origin(manifest_final_url):
+                    a_sess = create_backend_session(
+                        backend,
+                        iface=manifest_iface,
+                        limit=2,
+                        ssl_setting=ssl_setting,
+                        timeout_sec=timeout_sec,
+                        headers=_strip_auth_headers_if_cross_origin(req_headers, manifest_final_url, a_url) or {},
+                        proxy=proxy,
+                        per_iface_dns=per_iface_dns,
+                        use_doh=use_doh,
+                    )
+                    close_a = True
+                try:
+                    a_text = (
+                        await _fetch_bytes(a_sess, a_url, max_bytes=MAX_MANIFEST_BYTES)
+                    ).decode("utf-8", errors="replace")
+                finally:
+                    if close_a:
+                        await a_sess.close()
                 tracks["audio"] = parse_hls_media_playlist(a_text, a_url)
         finally:
             await sess.close()
@@ -884,6 +983,7 @@ async def download_stream(
             proxy=proxy,
             use_doh=use_doh,
             quiet=quiet,
+            origin_url=manifest_final_url,
         )
         joined = seg_root / f"{kind}.joined.part"
         await asyncio.to_thread(_concat_files, seg_paths, joined)
@@ -945,35 +1045,61 @@ async def download_stream(
 
     # Save HLS subtitle sidecars (.vtt) when present
     if subtitle_playlists:
-        sub_sess = create_backend_session(
-            backend,
-            iface=manifest_iface,
-            limit=2,
-            ssl_setting=ssl_setting,
-            timeout_sec=timeout_sec,
-            headers=_strip_auth_headers_if_cross_origin(
-                req_headers, manifest_final_url, subtitle_playlists[0][1]
-            ) or {},
-            proxy=proxy,
-            per_iface_dns=per_iface_dns,
-            use_doh=use_doh,
-        )
+        sub_sessions: dict[tuple[str, str, int], BackendSession] = {}
         try:
             for lang_label, sub_url in subtitle_playlists:
                 with contextlib.suppress(Exception):
+                    _validate_stream_resource_url(sub_url, origin_url=manifest_final_url)
+                    sub_origin = _url_origin(sub_url)
+                    sub_sess = sub_sessions.get(sub_origin)
+                    if sub_sess is None:
+                        sub_sess = create_backend_session(
+                            backend,
+                            iface=manifest_iface,
+                            limit=2,
+                            ssl_setting=ssl_setting,
+                            timeout_sec=timeout_sec,
+                            headers=_strip_auth_headers_if_cross_origin(
+                                req_headers, manifest_final_url, sub_url
+                            ) or {},
+                            proxy=proxy,
+                            per_iface_dns=per_iface_dns,
+                            use_doh=use_doh,
+                        )
+                        sub_sessions[sub_origin] = sub_sess
                     sub_raw = await _fetch_bytes(sub_sess, sub_url, max_bytes=MAX_MANIFEST_BYTES)
                     sub_text = sub_raw.decode("utf-8", errors="replace")
                     if "#EXTM3U" in sub_text:
                         sub_segs = parse_hls_media_playlist(sub_text, sub_url)
                         chunks_out: list[bytes] = []
                         for s_spec in sub_segs:
-                            chunks_out.append(await _fetch_bytes(sub_sess, s_spec.url, s_spec.byte_range))
+                            _validate_stream_resource_url(s_spec.url, origin_url=manifest_final_url)
+                            seg_origin = _url_origin(s_spec.url)
+                            seg_sess = sub_sessions.get(seg_origin)
+                            if seg_sess is None:
+                                seg_sess = create_backend_session(
+                                    backend,
+                                    iface=manifest_iface,
+                                    limit=2,
+                                    ssl_setting=ssl_setting,
+                                    timeout_sec=timeout_sec,
+                                    headers=_strip_auth_headers_if_cross_origin(
+                                        req_headers, manifest_final_url, s_spec.url
+                                    ) or {},
+                                    proxy=proxy,
+                                    per_iface_dns=per_iface_dns,
+                                    use_doh=use_doh,
+                                )
+                                sub_sessions[seg_origin] = seg_sess
+                            chunks_out.append(await _fetch_bytes(seg_sess, s_spec.url, s_spec.byte_range))
                         sub_raw = b"\n".join(chunks_out)
                     sub_path = final_path.with_name(f"{final_path.stem}.{lang_label}.vtt")
                     sub_path.write_bytes(sub_raw)
                     rep.log(f"[cyan]Saved subtitle track:[/cyan] {sub_path.name}")
         finally:
-            await sub_sess.close()
+            for s in sub_sessions.values():
+                with contextlib.suppress(Exception):
+                    await s.close()
 
     elapsed = max(time.monotonic() - t0, 0.001)
     size_mb = final_path.stat().st_size / (1024 * 1024) if final_path.exists() else 0.0

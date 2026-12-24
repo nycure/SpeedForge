@@ -7,11 +7,18 @@ import hashlib
 import importlib.util
 from pathlib import Path
 import time
+from urllib.parse import urlparse
 
 from .backends import create_backend_session
 from .models import APP_VERSION, DownloadError, InterfaceInfo
 from .progress import ProgressReporter, resolve_reporter
 from .storage import safe_unlink
+
+
+def _validate_torrent_url(url: str) -> None:
+    parsed = urlparse((url or "").strip())
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        raise DownloadError(f"Unsafe .torrent URL scheme rejected: {url!r}")
 
 
 def _resume_file_for(output_dir: Path, target: str) -> Path:
@@ -33,10 +40,14 @@ def _format_listen_addr(ip: str) -> str:
 def _fetch_remote_torrent_file(url: str, output_dir: Path) -> Path:
     import urllib.request
 
+    _validate_torrent_url(url)
     req = urllib.request.Request(url, headers={"User-Agent": f"SpeedForge/{APP_VERSION}"})
     try:
         with urllib.request.urlopen(req, timeout=20.0) as resp:
+            _validate_torrent_url(resp.geturl())
             data = resp.read(20 * 1024 * 1024 + 1)
+    except DownloadError:
+        raise
     except Exception as exc:
         raise DownloadError(f"Failed to download .torrent metadata: {exc}") from exc
     if len(data) > 20 * 1024 * 1024:
@@ -59,6 +70,7 @@ async def _fetch_remote_torrent_async(
 ) -> Path:
     if not candidates:
         return await asyncio.to_thread(_fetch_remote_torrent_file, url, output_dir)
+    _validate_torrent_url(url)
     max_bytes = 20 * 1024 * 1024
     headers = {"User-Agent": f"SpeedForge/{APP_VERSION}"}
     last_err: Exception | None = None
@@ -77,6 +89,7 @@ async def _fetch_remote_torrent_async(
         try:
             async with sess.request("GET", url, allow_redirects=True) as resp:
                 resp.raise_for_status()
+                _validate_torrent_url(resp.url)
                 buf = bytearray()
                 async for part in resp.iter_chunked(65536):
                     buf.extend(part)

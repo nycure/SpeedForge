@@ -535,11 +535,13 @@ def main() -> int:
                 if not ifaces:
                     raise DownloadError("No active network interfaces found for update download.")
                 reporter = RichProgressReporter(console)
+                from speedforge_core.updater import get_private_update_dir
+
                 expected_sha = asyncio.run(resolve_update_sha256(info))
                 dl_path = asyncio.run(
                     download_and_verify_update(
                         info,
-                        dl_dir,
+                        get_private_update_dir(),
                         ifaces,
                         expected_sha256=expected_sha,
                         reporter=reporter,
@@ -547,7 +549,7 @@ def main() -> int:
                 )
                 console.print(f"[bold green]Verified update saved:[/bold green] {dl_path}")
                 if not args.no_launch:
-                    launch_installer(dl_path)
+                    launch_installer(dl_path, expected_sha256=expected_sha)
             return 0
         except DownloadError as exc:
             console.print(f"[red]Update check failed:[/red] {exc}")

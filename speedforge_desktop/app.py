@@ -607,9 +607,15 @@ class SpeedForgeDesktopApp:
         if not job or not job.output_path:
             return
         fp = Path(job.output_path)
-        if fp.exists() and fp.is_file() and sys.platform == "win32":
+        dangerous = {
+            ".exe", ".msi", ".msp", ".bat", ".cmd", ".ps1", ".psm1",
+            ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta",
+            ".lnk", ".scr", ".pif", ".com", ".reg", ".cpl",
+        }
+        if job.status == "completed" and fp.exists() and fp.is_file() and sys.platform == "win32":
+            target = fp.parent if fp.suffix.lower() in dangerous else fp
             with contextlib.suppress(OSError):
-                os.startfile(str(fp))  # type: ignore[attr-defined]
+                os.startfile(str(target))  # type: ignore[attr-defined]
         else:
             self._open_selected_folder()
 

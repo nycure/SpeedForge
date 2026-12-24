@@ -145,22 +145,24 @@ def send_windows_notification(title: str, message: str) -> bool:
     """Best-effort native Windows desktop notification without external dependencies."""
     if sys.platform != "win32":
         return False
-    safe_title = title.replace("'", "''")
-    safe_msg = message.replace("'", "''")
     ps_script = (
         "Add-Type -AssemblyName System.Windows.Forms; "
         "$n = New-Object System.Windows.Forms.NotifyIcon; "
         "$n.Icon = [System.Drawing.SystemIcons]::Information; "
-        "$n.BalloonTipTitle = '" + safe_title + "'; "
-        "$n.BalloonTipText = '" + safe_msg + "'; "
+        "$n.BalloonTipTitle = $env:SF_NOTIFY_TITLE; "
+        "$n.BalloonTipText = $env:SF_NOTIFY_MSG; "
         "$n.Visible = $true; "
         "$n.ShowBalloonTip(5000); "
         "Start-Sleep -Milliseconds 300; "
         "$n.Dispose()"
     )
+    env = dict(os.environ)
+    env["SF_NOTIFY_TITLE"] = str(title or "")
+    env["SF_NOTIFY_MSG"] = str(message or "")
     try:
         subprocess.Popen(
             ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script],
+            env=env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )

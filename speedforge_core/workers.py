@@ -4,7 +4,14 @@ import asyncio
 import contextlib
 import time
 
-from .backends import create_backend_session, is_backend_available
+from .backends import (
+    SENSITIVE_REQUEST_HEADERS,
+    create_backend_session,
+    is_backend_available,
+    is_ip_literal_url,
+    strip_sensitive_headers,
+    url_origin,
+)
 from .interfaces import all_local_ips
 from .models import STREAM_READ_SIZE, WRITE_BUFFER_SIZE, InterfaceInfo, MirrorTarget, ProbeResult
 from .probe import parse_content_range, parse_int_header, parse_retry_after, probe_url_on_interface
@@ -242,20 +249,29 @@ async def _try_failover_backend(
         iface.fallback_backends_tried.add(cand)
         old_session = iface.session
         try:
+            primary_origin = url_origin(iface.target_url)
+            has_cross_origin_mirror = any(
+                url_origin(m.final_url) != primary_origin for m in iface.mirrors
+            )
+            failover_headers = (
+                strip_sensitive_headers(headers) if has_cross_origin_mirror else dict(headers or {})
+            )
             new_session = create_backend_session(
                 cand,
                 iface=iface.info,
                 limit=max(1, iface.scaler.max_workers),
                 ssl_setting=ssl_setting,
                 timeout_sec=timeout_sec,
-                headers=dict(headers or {}),
+                headers=failover_headers,
                 proxy=proxy,
                 per_iface_dns=per_iface_dns,
                 use_doh=use_doh,
+                unsafe_cookies=is_ip_literal_url(iface.target_url),
             )
             saved_cookies: dict[str, str] = {}
             for m in iface.mirrors:
-                saved_cookies.update(m.cookies)
+                if url_origin(m.final_url) == primary_origin:
+                    saved_cookies.update(m.cookies)
             if saved_cookies:
                 new_session.update_cookies(saved_cookies)
             # Defer closing old_session until download shutdown so sibling workers aren't aborted mid-stream
@@ -318,6 +334,10 @@ async def _execute_chunk_attempt(
     req_headers = {"Range": f"bytes={req_start}-{req_end_inclusive}"}
     mirror = iface.pick_mirror()
     target_url = mirror.final_url if mirror is not None else iface.target_url
+    if headers and url_origin(target_url) == url_origin(iface.target_url):
+        for k, v in headers.items():
+            if k.lower() in SENSITIVE_REQUEST_HEADERS:
+                req_headers[k] = v
     has_alt_mirror = (
         mirror is not None
         and any(m is not mirror and m.is_available(time.monotonic()) for m in iface.mirrors)
