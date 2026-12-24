@@ -107,11 +107,11 @@ def test_issue16_updater_matches_asset_hash_and_fails_closed(tmp_path, monkeypat
         current_version="1.3.0",
         latest_version="1.4.0",
         update_available=True,
-        release_url="https://example.com",
-        asset_url="https://example.com/SpeedForge-Setup-1.4.0-win64.exe",
+        release_url="https://github.com/nycure/SpeedForge/releases/tag/v1.4.0",
+        asset_url="https://github.com/nycure/SpeedForge/releases/download/v1.4.0/SpeedForge-Setup-1.4.0-win64.exe",
         asset_name="SpeedForge-Setup-1.4.0-win64.exe",
         expected_sha256=None,
-        sha_asset_url="https://example.com/missing.sha256",
+        sha_asset_url="https://github.com/nycure/SpeedForge/releases/download/v1.4.0/missing.sha256",
     )
     monkeypatch.setattr(updater_mod, "fetch_sidecar_sha256_sync", lambda *a, **kw: None)
     with pytest.raises(DownloadError, match="SHA-256 checksum unavailable"):
