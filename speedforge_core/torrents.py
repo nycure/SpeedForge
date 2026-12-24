@@ -44,7 +44,8 @@ def _fetch_remote_torrent_file(url: str, output_dir: Path) -> Path:
     req = urllib.request.Request(url, headers={"User-Agent": f"SpeedForge/{APP_VERSION}"})
     try:
         with urllib.request.urlopen(req, timeout=20.0) as resp:
-            _validate_torrent_url(resp.geturl())
+            final_url = resp.geturl() if hasattr(resp, "geturl") else url
+            _validate_torrent_url(final_url)
             data = resp.read(20 * 1024 * 1024 + 1)
     except DownloadError:
         raise
@@ -89,7 +90,8 @@ async def _fetch_remote_torrent_async(
         try:
             async with sess.request("GET", url, allow_redirects=True) as resp:
                 resp.raise_for_status()
-                _validate_torrent_url(resp.url)
+                final_url = getattr(resp, "url", None) or url
+                _validate_torrent_url(str(final_url))
                 buf = bytearray()
                 async for part in resp.iter_chunked(65536):
                     buf.extend(part)
