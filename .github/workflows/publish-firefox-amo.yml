@@ -1,0 +1,77 @@
+name: Publish Firefox Extension to AMO
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Published release tag to submit (e.g. v1.4.2)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish-amo:
+    runs-on: ubuntu-latest
+    environment:
+      name: firefox-amo
+      url: https://addons.mozilla.org/developers/addons
+    steps:
+      - name: Set up Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+
+      - name: Resolve release tag and version
+        id: meta
+        env:
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          TAG="${EVENT_TAG:-$INPUT_TAG}"
+          if [ -z "$TAG" ]; then
+            echo "Error: Could not resolve release tag." >&2
+            exit 1
+          fi
+          VER="${TAG#v}"
+          VER="${VER#V}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Download exact Firefox ZIP from published GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VER: ${{ steps.meta.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          mkdir -p /tmp/amo/src /tmp/amo/out
+          ASSET="SpeedForge-Extension-Firefox-${VER}.zip"
+          gh release download "$TAG" --repo "$REPO" --pattern "$ASSET" --dir /tmp/amo
+          unzip -q "/tmp/amo/${ASSET}" -d /tmp/amo/src
+          MANIFEST_VER="$(node -p "require('/tmp/amo/src/manifest.json').version")"
+          if [ "$MANIFEST_VER" != "$VER" ]; then
+            echo "Version mismatch: manifest.json=${MANIFEST_VER}, release=${VER}" >&2
+            exit 1
+          fi
+          echo "Verified ${ASSET} (manifest version ${MANIFEST_VER})"
+
+      - name: Submit listed extension version to Mozilla AMO
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          if [ -z "$AMO_JWT_ISSUER" ] || [ -z "$AMO_JWT_SECRET" ]; then
+            echo "Error: AMO_JWT_ISSUER and AMO_JWT_SECRET must be set in the firefox-amo environment." >&2
+            exit 1
+          fi
+          npx --yes web-ext sign \
+            --source-dir=/tmp/amo/src \
+            --artifacts-dir=/tmp/amo/out \
+            --channel=listed \
+            --approval-timeout=0 \
+            --api-key="$AMO_JWT_ISSUER" \
+            --api-secret="$AMO_JWT_SECRET"

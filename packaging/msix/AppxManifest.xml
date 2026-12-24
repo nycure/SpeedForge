@@ -8,7 +8,7 @@
   <Identity
     Name="nycure.SpeedForge"
     Publisher="CN=7F37BDB9-F85A-4FB7-8FCC-4A68629EFA04"
-    Version="1.4.1.0"
+    Version="1.4.2.0"
     ProcessorArchitecture="x64" />
 
   <Properties>
