@@ -372,6 +372,8 @@ class DownloadQueueServer:
         self._load_queue()
         self._runner: web.AppRunner | None = None
         self._sse_clients: set[asyncio.Queue] = set()
+        self._exchange_codes: dict[str, float] = {}
+        self._session_cookies: dict[str, float] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
         self._scheduler_task: asyncio.Task | None = None
         self._now_fn = now_fn or datetime.now
@@ -515,12 +517,66 @@ class DownloadQueueServer:
             return list(self.candidates_override)
         return detect_interfaces()
 
+    def _prune_auth_maps(self, now_t: float | None = None) -> None:
+        now = time.monotonic() if now_t is None else now_t
+        self._exchange_codes = {k: exp for k, exp in self._exchange_codes.items() if exp > now}
+        self._session_cookies = {k: exp for k, exp in self._session_cookies.items() if exp > now}
+
+    def issue_exchange_code(self, ttl_sec: float = 60.0) -> str:
+        """Issue a short-lived single-use code exchanged for an HttpOnly session cookie."""
+        now = time.monotonic()
+        self._prune_auth_maps(now)
+        if len(self._exchange_codes) >= 64:
+            oldest = min(self._exchange_codes.items(), key=lambda kv: kv[1])[0]
+            self._exchange_codes.pop(oldest, None)
+        code = secrets.token_urlsafe(24)
+        self._exchange_codes[code] = now + max(5.0, float(ttl_sec))
+        return code
+
+    def consume_exchange_code(self, code: str) -> str | None:
+        """Consume a valid single-use code and mint a 24-hour HttpOnly session cookie ID."""
+        if not code:
+            return None
+        now = time.monotonic()
+        self._prune_auth_maps(now)
+        matched_key = None
+        for existing in list(self._exchange_codes.keys()):
+            if hmac.compare_digest(existing, code):
+                matched_key = existing
+                break
+        if matched_key is None:
+            return None
+        self._exchange_codes.pop(matched_key, None)
+        return self._issue_session_cookie(now)
+
+    def _issue_session_cookie(self, now_t: float | None = None) -> str:
+        now = time.monotonic() if now_t is None else now_t
+        self._prune_auth_maps(now)
+        if len(self._session_cookies) >= 64:
+            oldest = min(self._session_cookies.items(), key=lambda kv: kv[1])[0]
+            self._session_cookies.pop(oldest, None)
+        sid = secrets.token_urlsafe(32)
+        self._session_cookies[sid] = now + 24 * 3600.0
+        return sid
+
+    def _is_valid_session_cookie(self, cookie_val: str | None) -> bool:
+        if not cookie_val:
+            return False
+        now = time.monotonic()
+        self._prune_auth_maps(now)
+        for existing in self._session_cookies:
+            if hmac.compare_digest(existing, cookie_val):
+                return True
+        return False
+
     def _check_auth(self, request: web.Request, allow_query_token: bool = False) -> bool:
         auth = request.headers.get("Authorization", "")
         if auth.startswith("Bearer "):
             candidate = auth[7:].strip()
             if hmac.compare_digest(candidate, self.token):
                 return True
+        if self._is_valid_session_cookie(request.cookies.get("sf_session")):
+            return True
         if allow_query_token:
             q_tok = request.query.get("token", "")
             if q_tok and hmac.compare_digest(q_tok, self.token):
@@ -548,8 +604,7 @@ class DownloadQueueServer:
             return web.Response(status=204, headers=cors_headers)
 
         if request.path not in ("/", "/api/health"):
-            allow_q = request.path == "/api/events"
-            if not self._check_auth(request, allow_query_token=allow_q):
+            if not self._check_auth(request, allow_query_token=False):
                 return web.json_response(
                     {"error": "Unauthorized"}, status=401, headers=cors_headers
                 )
@@ -585,6 +640,8 @@ class DownloadQueueServer:
         app = web.Application(middlewares=[self._cors_and_auth_middleware])
         app.router.add_get("/", self._handle_dashboard)
         app.router.add_get("/api/health", self._handle_health)
+        app.router.add_post("/api/auth/exchange", self._handle_auth_exchange)
+        app.router.add_post("/api/auth/session", self._handle_auth_session)
         app.router.add_get("/api/interfaces", self._handle_interfaces)
         app.router.add_get("/api/downloads", self._handle_list_downloads)
         app.router.add_post("/api/downloads", self._handle_add_download)
@@ -615,7 +672,46 @@ class DownloadQueueServer:
         app.router.add_post("/api/benchmark", self._handle_benchmark)
         return app
 
+    async def _handle_auth_exchange(self, request: web.Request) -> web.Response:
+        code = self.issue_exchange_code()
+        return web.json_response({"code": code, "expires_in": 60})
+
+    async def _handle_auth_session(self, request: web.Request) -> web.Response:
+        sid = self._issue_session_cookie()
+        resp = web.json_response({"ok": True})
+        resp.set_cookie(
+            "sf_session",
+            sid,
+            httponly=True,
+            samesite="Strict",
+            path="/",
+            max_age=24 * 3600,
+        )
+        return resp
+
     async def _handle_dashboard(self, request: web.Request) -> web.Response:
+        code = request.query.get("code", "").strip()
+        if code:
+            sid = self.consume_exchange_code(code)
+            if sid:
+                dest = "/?desktop=1" if request.query.get("desktop") == "1" else "/"
+                resp = web.HTTPFound(
+                    location=dest,
+                    headers={
+                        "X-Frame-Options": "DENY",
+                        "X-Content-Type-Options": "nosniff",
+                        "Referrer-Policy": "no-referrer",
+                    },
+                )
+                resp.set_cookie(
+                    "sf_session",
+                    sid,
+                    httponly=True,
+                    samesite="Strict",
+                    path="/",
+                    max_age=24 * 3600,
+                )
+                return resp
         html_path = _resolve_dashboard_html()
         if not html_path.exists():
             return web.Response(text="Dashboard assets missing", status=404)

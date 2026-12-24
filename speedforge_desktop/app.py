@@ -176,10 +176,12 @@ class SpeedForgeDesktopApp:
         self.clipboard_watch = bool(enabled)
 
     def dashboard_url(self) -> str:
-        return f"http://{self.server.host}:{self.server.port}/#token={self.server.token}"
+        code = self.server.issue_exchange_code()
+        return f"http://{self.server.host}:{self.server.port}/?code={code}"
 
     def desktop_url(self) -> str:
-        return f"http://{self.server.host}:{self.server.port}/?desktop=1#token={self.server.token}"
+        code = self.server.issue_exchange_code()
+        return f"http://{self.server.host}:{self.server.port}/?desktop=1&code={code}"
 
     def _request_show_window(self) -> None:
         if self._webview_win is not None:
@@ -1068,7 +1070,7 @@ class SpeedForgeDesktopApp:
         if self.open_browser:
             import webbrowser
 
-            webbrowser.open(f"http://127.0.0.1:{self.server.port}/#token={self.server.token}")
+            webbrowser.open(self.dashboard_url())
 
         with contextlib.suppress(Exception):
             self._start_tray_icon()

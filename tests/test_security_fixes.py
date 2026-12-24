@@ -25,7 +25,11 @@ from speedforge_core.streams import (
     parse_dash_mpd,
 )
 from speedforge_core.torrents import _validate_torrent_url
-from speedforge_core.updater import launch_installer, parse_release_payload
+from speedforge_core.updater import (
+    launch_installer,
+    parse_release_payload,
+    verify_update_signature,
+)
 
 
 def test_batch_output_blocks_traversal_and_unc(tmp_path: Path):
@@ -213,3 +217,69 @@ def test_launch_installer_rechecks_sha256(tmp_path: Path):
     inst.write_bytes(b"legit-bytes")
     with pytest.raises(DownloadError, match="integrity check failed"):
         launch_installer(inst, dry_run=True, expected_sha256="0" * 64)
+
+
+def test_auth_exchange_single_use_and_cookie(tmp_path: Path):
+    from speedforge_bridge.server import DownloadQueueServer
+
+    srv = DownloadQueueServer(
+        port=0,
+        state_dir=tmp_path / "state",
+        download_dir=tmp_path / "dl",
+        notify=False,
+    )
+    code = srv.issue_exchange_code()
+    sid = srv.consume_exchange_code(code)
+    assert sid is not None
+    # Replay must fail (single-use)
+    assert srv.consume_exchange_code(code) is None
+    assert srv._is_valid_session_cookie(sid) is True
+    assert srv._is_valid_session_cookie("invalid-session") is False
+
+
+def test_ed25519_update_signature_roundtrip(tmp_path: Path):
+    import base64
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    priv = Ed25519PrivateKey.generate()
+    pub_raw = priv.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    pub_b64 = base64.b64encode(pub_raw).decode("ascii")
+
+    other_priv = Ed25519PrivateKey.generate()
+    other_pub_b64 = base64.b64encode(
+        other_priv.public_key().public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw,
+        )
+    ).decode("ascii")
+
+    installer = tmp_path / "SpeedForge-Setup-1.4.2-win64.exe"
+    installer.write_bytes(b"MZ-signed-installer-content")
+    sig_b64 = base64.b64encode(priv.sign(installer.read_bytes())).decode("ascii")
+
+    assert verify_update_signature(installer, sig_b64, public_key_b64=pub_b64) is True
+    assert verify_update_signature(installer, sig_b64, public_key_b64=other_pub_b64) is False
+
+    installer.write_bytes(b"MZ-tampered-installer-content")
+    assert verify_update_signature(installer, sig_b64, public_key_b64=pub_b64) is False
+
+    payload = {
+        "tag_name": "v1.4.2",
+        "html_url": "https://github.com/nycure/SpeedForge/releases/tag/v1.4.2",
+        "assets": [
+            {
+                "name": "SpeedForge-Setup-1.4.2-win64.exe",
+                "browser_download_url": "https://github.com/nycure/SpeedForge/releases/download/v1.4.2/SpeedForge-Setup-1.4.2-win64.exe",
+            },
+            {
+                "name": "SpeedForge-Setup-1.4.2-win64.exe.sig",
+                "browser_download_url": "https://github.com/nycure/SpeedForge/releases/download/v1.4.2/SpeedForge-Setup-1.4.2-win64.exe.sig",
+            },
+        ],
+    }
+    info = parse_release_payload(payload, current_version="1.4.1")
+    assert info.sig_asset_url is not None and info.sig_asset_url.endswith(".sig")

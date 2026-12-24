@@ -358,11 +358,23 @@ async function refresh() {
       addBar.style.display = "flex";
       toolbarRow.style.display = "flex";
       openDash.style.display = "inline";
-      openDash.onclick = (e) => {
+      openDash.onclick = async (e) => {
         e.preventDefault();
-        chrome.tabs.create({
-          url: `http://127.0.0.1:${settings.port}/#token=${encodeURIComponent(settings.token)}`
-        });
+        let dashUrl = `http://127.0.0.1:${settings.port}/`;
+        try {
+          const ex = await fetch(`http://127.0.0.1:${settings.port}/api/auth/exchange`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${settings.token}` },
+            signal: AbortSignal.timeout(2000)
+          });
+          if (ex.ok) {
+            const data = await ex.json();
+            if (data && data.code) {
+              dashUrl = `http://127.0.0.1:${settings.port}/?code=${encodeURIComponent(data.code)}`;
+            }
+          }
+        } catch {}
+        chrome.tabs.create({ url: dashUrl });
       };
 
       const hint = document.getElementById("saveDirHint");

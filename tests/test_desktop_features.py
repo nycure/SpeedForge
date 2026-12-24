@@ -446,7 +446,7 @@ def test_server_sse_fast_shutdown_delete_sidecars_and_extract_media_confirm(tmp_
                 assert not meta_file.exists()
 
                 # 3. Connected SSE client exits promptly on srv.stop()
-                async with client.get(f"http://127.0.0.1:{port}/api/events?token={srv.token}") as sse_resp:
+                async with client.get(f"http://127.0.0.1:{port}/api/events") as sse_resp:
                     first_line = await sse_resp.content.readline()
                     assert first_line.startswith(b"data: ")
                     await asyncio.wait_for(srv.stop(), timeout=2.0)

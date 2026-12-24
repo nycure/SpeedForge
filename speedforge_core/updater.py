@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 from dataclasses import dataclass
 import json
@@ -17,6 +18,12 @@ from .models import APP_VERSION, GITHUB_REPO, DownloadError, InterfaceInfo
 from .storage import compute_sha256, safe_unlink, sanitize_filename
 
 
+# Base64-encoded raw 32-byte Ed25519 public key for detached .sig verification.
+# Populate once you generate a keypair via `packaging/sign_update.py --generate-keypair`
+# and store the private key in GitHub Secret `SPEEDFORGE_UPDATE_SIGNING_KEY`.
+PINNED_UPDATE_PUBLIC_KEY_B64 = ""
+
+
 @dataclass(frozen=True)
 class UpdateInfo:
     current_version: str
@@ -28,6 +35,7 @@ class UpdateInfo:
     expected_sha256: str | None = None
     notes: str = ""
     sha_asset_url: str | None = None
+    sig_asset_url: str | None = None
 
 
 def parse_semver(version: str) -> tuple[int, ...]:
@@ -104,6 +112,7 @@ def parse_release_payload(
     asset_url: str | None = None
     asset_name: str | None = None
     sha_urls: dict[str, str] = {}
+    sig_urls: dict[str, str] = {}
     checksums_url: str | None = None
     found_primary_setup = False
     for asset in payload.get("assets") or []:
@@ -116,6 +125,8 @@ def parse_release_payload(
         low = name.lower()
         if low.endswith(".sha256") and dl_url:
             sha_urls[low] = dl_url
+        elif low.endswith(".sig") and dl_url:
+            sig_urls[low] = dl_url
         elif low == "sha256sums.txt" and dl_url:
             checksums_url = dl_url
         elif low.endswith((".exe", ".msi", ".zip")) and "setup" in low and dl_url:
@@ -131,8 +142,10 @@ def parse_release_payload(
             asset_name = name
 
     sha_asset_url: str | None = None
+    sig_asset_url: str | None = None
     if asset_name:
         sha_asset_url = sha_urls.get(f"{asset_name.lower()}.sha256") or checksums_url
+        sig_asset_url = sig_urls.get(f"{asset_name.lower()}.sig")
 
     expected_sha256: str | None = None
     # Match strictly on the asset-named line first; only accept a single bare hash when no sidecar exists
@@ -153,6 +166,7 @@ def parse_release_payload(
         expected_sha256=expected_sha256,
         notes=notes[:600],
         sha_asset_url=sha_asset_url,
+        sig_asset_url=sig_asset_url,
     )
 
 
@@ -201,6 +215,53 @@ async def check_for_updates(
 def verify_update_sha256(file_path: Path, expected_sha256: str) -> bool:
     actual = compute_sha256(file_path)
     return actual.lower() == expected_sha256.strip().lower()
+
+
+def verify_update_signature(
+    file_path: Path,
+    sig_b64: str,
+    *,
+    public_key_b64: str | None = None,
+) -> bool:
+    """Verify a detached base64 Ed25519 signature against the pinned public key."""
+    pub_b64 = (public_key_b64 if public_key_b64 is not None else PINNED_UPDATE_PUBLIC_KEY_B64).strip()
+    if not pub_b64 or not sig_b64 or not file_path.exists():
+        return False
+    try:
+        from cryptography.exceptions import InvalidSignature
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+        pub_bytes = base64.b64decode(pub_b64)
+        sig_bytes = base64.b64decode(sig_b64.strip())
+        pub_key = Ed25519PublicKey.from_public_bytes(pub_bytes)
+        pub_key.verify(sig_bytes, file_path.read_bytes())
+        return True
+    except (InvalidSignature, ValueError, OSError):
+        return False
+
+
+def fetch_sidecar_signature_sync(
+    sig_url: str,
+    *,
+    timeout_sec: float = 8.0,
+) -> str | None:
+    if not _is_trusted_update_url(sig_url, allow_loopback_http=True):
+        return None
+    req = urllib.request.Request(
+        sig_url,
+        headers={"User-Agent": f"SpeedForge/{APP_VERSION}"},
+    )
+    host = (urlparse(sig_url).hostname or "").lower()
+    opener = (
+        urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        if host in ("127.0.0.1", "localhost", "::1")
+        else urllib.request.build_opener()
+    )
+    try:
+        with opener.open(req, timeout=timeout_sec) as resp:
+            return resp.read(4096).decode("ascii", errors="replace").strip() or None
+    except (OSError, urllib.error.URLError):
+        return None
 
 
 def parse_sha256_sidecar_text(
@@ -278,11 +339,13 @@ async def download_and_verify_update(
     candidates: list[InterfaceInfo],
     *,
     expected_sha256: str | None = None,
+    public_key_b64: str | None = None,
+    signature_b64: str | None = None,
     reporter=None,
     progress_callback=None,
     timeout_sec: float = 15.0,
 ) -> Path:
-    """Download the release installer via SpeedForge and verify its SHA-256 digest."""
+    """Download the release installer via SpeedForge and verify SHA-256 (and Ed25519 signature when pinned)."""
     if not info.asset_url:
         raise DownloadError("No downloadable installer asset found for this release.")
     if not _is_trusted_update_url(info.asset_url, allow_loopback_http=True):
@@ -318,6 +381,24 @@ async def download_and_verify_update(
     if not verify_update_sha256(final_path, resolved_sha):
         safe_unlink(final_path)
         raise DownloadError(f"Update installer SHA-256 verification failed for {final_path.name}")
+    active_pub_key = (
+        public_key_b64 if public_key_b64 is not None else PINNED_UPDATE_PUBLIC_KEY_B64
+    ).strip()
+    if active_pub_key:
+        sig_text = (signature_b64 or "").strip() or None
+        if not sig_text and info.sig_asset_url:
+            sig_text = await asyncio.to_thread(
+                fetch_sidecar_signature_sync,
+                info.sig_asset_url,
+                timeout_sec=timeout_sec,
+            )
+        if not sig_text or not verify_update_signature(
+            final_path, sig_text, public_key_b64=active_pub_key
+        ):
+            safe_unlink(final_path)
+            raise DownloadError(
+                f"Update installer Ed25519 signature verification failed for {final_path.name}"
+            )
     return final_path
 
 

@@ -90,6 +90,19 @@ jobs:
           & "$env:LocalAppData\Programs\SpeedForge\SpeedForge.exe" --list-interfaces
           & "$env:LocalAppData\SpeedForgeCompanion\SpeedForgeCompanion.exe" --version
 
+      - name: Sign release installer with Ed25519 (when configured)
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+          SPEEDFORGE_UPDATE_SIGNING_KEY: ${{ secrets.SPEEDFORGE_UPDATE_SIGNING_KEY }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:SPEEDFORGE_UPDATE_SIGNING_KEY)) {
+            Write-Host "SPEEDFORGE_UPDATE_SIGNING_KEY not configured; skipping detached .sig generation."
+            exit 0
+          }
+          $setup = "dist\SpeedForge-Setup-$env:RELEASE_VERSION-win64.exe"
+          python packaging\sign_update.py --sign $setup
+
       - name: Upload release assets artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -99,6 +112,7 @@ jobs:
           path: |
             dist/SpeedForge-Setup-${{ steps.meta.outputs.version }}-win64.exe
             dist/SpeedForge-Setup-${{ steps.meta.outputs.version }}-win64.exe.sha256
+            dist/*.sig
             dist/SpeedForge-Portable-${{ steps.meta.outputs.version }}-win64.zip
             dist/SpeedForgeCompanion-Setup-win64.exe
             dist/SpeedForgeCompanion-Setup-win64.exe.sha256

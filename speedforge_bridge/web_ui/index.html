@@ -1107,13 +1107,9 @@
 
     function getToken() {
       if (location.hash.startsWith("#token=")) {
-        const tok = decodeURIComponent(location.hash.slice(7)).trim();
-        if (tok) {
-          localStorage.setItem(TOKEN_KEY, tok);
-          history.replaceState(null, "", location.pathname + location.search);
-        }
+        history.replaceState(null, "", location.pathname + location.search);
       }
-      return localStorage.getItem(TOKEN_KEY) || "";
+      return "";
     }
 
     function fmtBytes(n) {
@@ -1169,9 +1165,8 @@
     }
 
     async function api(path, opts = {}) {
-      const tok = getToken();
-      const headers = { ...(opts.headers || {}), Authorization: `Bearer ${tok}` };
-      const resp = await fetch(path, { ...opts, headers });
+      const headers = { ...(opts.headers || {}) };
+      const resp = await fetch(path, { ...opts, headers, credentials: "same-origin" });
       if (resp.status === 401) {
         document.getElementById("tokenCard").style.display = "block";
         throw new Error("Unauthorized");
@@ -2101,12 +2096,7 @@
 
     function connectSSE() {
       if (eventSource) eventSource.close();
-      const tok = getToken();
-      if (!tok) {
-        document.getElementById("tokenCard").style.display = "block";
-        return;
-      }
-      eventSource = new EventSource(`/api/events?token=${encodeURIComponent(tok)}`);
+      eventSource = new EventSource("/api/events");
       eventSource.onmessage = (ev) => {
         try {
           const data = JSON.parse(ev.data);
@@ -2224,12 +2214,25 @@
       }
     };
 
-    document.getElementById("saveTokenBtn").onclick = () => {
+    document.getElementById("saveTokenBtn").onclick = async () => {
       const val = document.getElementById("tokenInput").value.trim();
-      if (val) {
-        localStorage.setItem(TOKEN_KEY, val);
-        refreshOnce();
+      if (!val) return;
+      try {
+        const resp = await fetch("/api/auth/session", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${val}` },
+          credentials: "same-origin",
+        });
+        if (!resp.ok) {
+          toast("Invalid bearer token", "err");
+          return;
+        }
+        document.getElementById("tokenInput").value = "";
+        localStorage.removeItem(TOKEN_KEY);
+        await refreshOnce();
         connectSSE();
+      } catch {
+        toast("Failed to establish session", "err");
       }
     };
 

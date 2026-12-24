@@ -52,8 +52,22 @@ async function showReady(port, token, modeLabel) {
     ifaceBox.textContent = "Companion daemon paired successfully.";
   }
 
-  document.getElementById("openDashBtn").onclick = () => {
-    chrome.tabs.create({ url: `http://127.0.0.1:${port}/#token=${encodeURIComponent(token)}` });
+  document.getElementById("openDashBtn").onclick = async () => {
+    let dashUrl = `http://127.0.0.1:${port}/`;
+    try {
+      const ex = await fetch(`http://127.0.0.1:${port}/api/auth/exchange`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(2000)
+      });
+      if (ex.ok) {
+        const data = await ex.json();
+        if (data && data.code) {
+          dashUrl = `http://127.0.0.1:${port}/?code=${encodeURIComponent(data.code)}`;
+        }
+      }
+    } catch {}
+    chrome.tabs.create({ url: dashUrl });
   };
 }
 

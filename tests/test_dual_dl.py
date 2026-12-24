@@ -1521,8 +1521,16 @@ def test_daemon_auth_cors_and_end_to_end_download_with_cookies(tmp_path: Path):
                         assert r.status == 201
                         job_id = (await r.json())["job"]["id"]
 
-                    # Verify SSE endpoint returns initial snapshot
-                    async with client.get(f"{base}/api/events?token={daemon.token}") as sse_r:
+                    # Legacy ?token= query param is rejected; exchange code -> HttpOnly cookie powers SSE
+                    async with client.get(f"{base}/api/events?token={daemon.token}") as old_sse:
+                        assert old_sse.status == 401
+                    async with client.post(f"{base}/api/auth/session", headers=hdrs) as sess_r:
+                        assert sess_r.status == 200
+                        sf_cookie = sess_r.cookies["sf_session"]
+                        assert sf_cookie["httponly"]
+                        assert sf_cookie["samesite"].lower() == "strict"
+                        cookie_hdr = {"Cookie": f"sf_session={sf_cookie.value}"}
+                    async with client.get(f"{base}/api/events", headers=cookie_hdr) as sse_r:
                         assert sse_r.status == 200
                         line = await sse_r.content.readline()
                         assert line.startswith(b"data:")
