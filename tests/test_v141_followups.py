@@ -253,11 +253,11 @@ def test_issue16_updater_does_not_pick_unrelated_sha256_sidecar():
         "assets": [
             {
                 "name": "SpeedForge-Setup-1.4.2-win64.exe",
-                "browser_download_url": "https://example.com/SpeedForge-Setup-1.4.2-win64.exe",
+                "browser_download_url": "https://github.com/nycure/SpeedForge/releases/download/v1.4.2/SpeedForge-Setup-1.4.2-win64.exe",
             },
             {
                 "name": "SpeedForge-Extension-1.4.2.zip.sha256",
-                "browser_download_url": "https://example.com/SpeedForge-Extension-1.4.2.zip.sha256",
+                "browser_download_url": "https://github.com/nycure/SpeedForge/releases/download/v1.4.2/SpeedForge-Extension-1.4.2.zip.sha256",
             },
         ],
     }
@@ -413,11 +413,11 @@ def test_updater_rejects_bare_hash_when_disallowed():
             "assets": [
                 {
                     "name": "SpeedForge-Setup-1.4.2-win64.exe",
-                    "browser_download_url": "https://example.com/SpeedForge-Setup-1.4.2-win64.exe",
+                    "browser_download_url": "https://github.com/nycure/SpeedForge/releases/download/v1.4.2/SpeedForge-Setup-1.4.2-win64.exe",
                 },
                 {
                     "name": "SHA256SUMS.txt",
-                    "browser_download_url": "https://example.com/SHA256SUMS.txt",
+                    "browser_download_url": "https://github.com/nycure/SpeedForge/releases/download/v1.4.2/SHA256SUMS.txt",
                 },
             ],
         },

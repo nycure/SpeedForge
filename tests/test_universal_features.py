@@ -443,11 +443,11 @@ def test_updater_semver_and_release_payload_and_sha256(tmp_path):
             },
             {
                 "name": "SpeedForge-Setup-1.1.0-win64.exe",
-                "browser_download_url": "https://example.com/setup.exe",
+                "browser_download_url": "https://github.com/nycure/SpeedForge/releases/download/v1.1.0/setup.exe",
             },
             {
                 "name": "SpeedForgeCompanion-Setup-win64.exe",
-                "browser_download_url": "https://example.com/companion-setup.exe",
+                "browser_download_url": "https://github.com/nycure/SpeedForge/releases/download/v1.1.0/companion-setup.exe",
             },
         ],
     }
@@ -684,7 +684,7 @@ def test_updater_sidecar_sha256_download_and_mismatch_rejection(tmp_path):
                     },
                 ],
             }
-            info = parse_release_payload(payload, current_version="1.1.0")
+            info = parse_release_payload(payload, current_version="1.1.0", allow_loopback_http=True)
             assert info.update_available is True
             assert info.sha_asset_url.endswith("/SpeedForge-Setup-1.2.0-win64.exe.sha256")
 

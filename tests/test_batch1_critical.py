@@ -73,15 +73,15 @@ def test_issue16_updater_matches_asset_hash_and_fails_closed(tmp_path, monkeypat
         "assets": [
             {
                 "name": "SpeedForge-Extension-1.4.0.zip",
-                "browser_download_url": "https://example.com/SpeedForge-Extension-1.4.0.zip",
+                "browser_download_url": "https://github.com/nycure/SpeedForge/releases/download/v1.4.0/SpeedForge-Extension-1.4.0.zip",
             },
             {
                 "name": "SpeedForge-Setup-1.4.0-win64.exe",
-                "browser_download_url": "https://example.com/SpeedForge-Setup-1.4.0-win64.exe",
+                "browser_download_url": "https://github.com/nycure/SpeedForge/releases/download/v1.4.0/SpeedForge-Setup-1.4.0-win64.exe",
             },
             {
                 "name": "SpeedForge-Setup-1.4.0-win64.exe.sha256",
-                "browser_download_url": "https://example.com/SpeedForge-Setup-1.4.0-win64.exe.sha256",
+                "browser_download_url": "https://github.com/nycure/SpeedForge/releases/download/v1.4.0/SpeedForge-Setup-1.4.0-win64.exe.sha256",
             },
         ],
     }

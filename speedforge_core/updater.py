@@ -87,11 +87,16 @@ def get_configured_repo() -> str:
     return os.environ.get("SPEEDFORGE_UPDATE_REPO", GITHUB_REPO).strip() or GITHUB_REPO
 
 
-def parse_release_payload(payload: dict, current_version: str = APP_VERSION) -> UpdateInfo:
+def parse_release_payload(
+    payload: dict,
+    current_version: str = APP_VERSION,
+    *,
+    allow_loopback_http: bool = False,
+) -> UpdateInfo:
     tag = str(payload.get("tag_name") or current_version)
     latest = tag.lstrip("vV")
     release_url = str(payload.get("html_url") or f"https://github.com/{get_configured_repo()}/releases")
-    if not _is_trusted_update_url(release_url):
+    if not _is_trusted_update_url(release_url, allow_loopback_http=allow_loopback_http):
         release_url = f"https://github.com/{get_configured_repo()}/releases"
     notes = str(payload.get("body") or "")
 
@@ -105,7 +110,7 @@ def parse_release_payload(payload: dict, current_version: str = APP_VERSION) -> 
             continue
         name = str(asset.get("name") or "")
         dl_url = str(asset.get("browser_download_url") or "")
-        if dl_url and not _is_trusted_update_url(dl_url):
+        if dl_url and not _is_trusted_update_url(dl_url, allow_loopback_http=allow_loopback_http):
             continue
         low = name.lower()
         if low.endswith(".sha256") and dl_url:
