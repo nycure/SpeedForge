@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 from pathlib import Path
 import sys
+import traceback
 
 from speedforge_bridge.native_host import (
     install_native_host,
@@ -103,6 +105,14 @@ def main(argv: list[str] | None = None) -> int:
         asyncio.run(run_queue_server(srv))
     except KeyboardInterrupt:
         return 0
+    except Exception:
+        with contextlib.suppress(OSError):
+            err_dir = Path.home() / ".dual_dl"
+            err_dir.mkdir(parents=True, exist_ok=True)
+            (err_dir / "companion_error.log").write_text(
+                traceback.format_exc(), encoding="utf-8"
+            )
+        return 1
     return 0
 
 

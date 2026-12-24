@@ -107,6 +107,75 @@ def _load_owners(state_dir: Path) -> dict[str, dict[str, str]]:
     return {}
 
 
+def _spawn_windows_via_cim(cmd: list[str], cwd: str) -> bool:
+    """Spawn a process via WMI/CIM (wmiprvse.exe) so it lives outside browser Job Objects."""
+    CREATE_NO_WINDOW = 0x08000000
+    cmd_line = subprocess.list2cmdline(cmd)
+    ps_script = (
+        "$si = New-CimInstance -ClassName Win32_ProcessStartup "
+        "-Property @{ ShowWindow = [uint16]0 } -ClientOnly; "
+        "$res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ "
+        "CommandLine = $env:SF_DAEMON_CMD; "
+        "CurrentDirectory = $env:SF_DAEMON_CWD; "
+        "ProcessStartupInformation = $si }; "
+        "if ($null -eq $res -or $res.ReturnValue -ne 0) { exit 1 }"
+    )
+    env = dict(os.environ)
+    env["SF_DAEMON_CMD"] = cmd_line
+    env["SF_DAEMON_CWD"] = cwd
+    try:
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=8.0,
+            creationflags=CREATE_NO_WINDOW,
+        )
+        return proc.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _spawn_windows_detached(cmd: list[str]) -> None:
+    """Launch daemon outside browser Native Messaging Job Objects (Firefox & Chromium)."""
+    CREATE_NO_WINDOW = 0x08000000
+    CREATE_NEW_PROCESS_GROUP = 0x00000200
+    CREATE_BREAKAWAY_FROM_JOB = 0x01000000
+    DETACHED_PROCESS = 0x00000008
+
+    # Tier 1: Direct breakaway (fast, works when parent Job Object allows JOB_OBJECT_LIMIT_BREAKAWAY_OK)
+    try:
+        subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+            creationflags=CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB,
+        )
+        return
+    except OSError:
+        pass
+
+    # Tier 2: Out-of-job spawn via WMI/CIM when browser forbids CREATE_BREAKAWAY_FROM_JOB
+    exe_parent = Path(cmd[0]).parent if cmd else Path.home()
+    safe_cwd = str(exe_parent if exe_parent.is_dir() else Path.home())
+    if _spawn_windows_via_cim(cmd, safe_cwd):
+        return
+
+    # Tier 3: Best-effort fallback if WMI/CIM is unavailable
+    subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        close_fds=True,
+        creationflags=DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
+    )
+
+
 def _launch_detached_daemon(port: int, script_path: Path | None = None) -> None:
     if getattr(sys, "frozen", False):
         cmd = [str(_resolve_frozen_cli_executable()), "--server", "--port", str(port)]
@@ -117,19 +186,18 @@ def _launch_detached_daemon(port: int, script_path: Path | None = None) -> None:
         else:
             cmd = [sys.executable, "-m", "speedforge_cli.main", "--server", "--port", str(port)]
 
-    kwargs: dict = {
-        "stdin": subprocess.DEVNULL,
-        "stdout": subprocess.DEVNULL,
-        "stderr": subprocess.DEVNULL,
-    }
     if sys.platform == "win32":
-        CREATE_NO_WINDOW = 0x08000000
-        CREATE_NEW_PROCESS_GROUP = 0x00000200
-        kwargs["creationflags"] = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
-    else:
-        kwargs["start_new_session"] = True
+        _spawn_windows_detached(cmd)
+        return
 
-    subprocess.Popen(cmd, **kwargs)
+    subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        close_fds=True,
+        start_new_session=True,
+    )
 
 
 def handle_native_command(
