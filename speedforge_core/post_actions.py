@@ -11,6 +11,12 @@ import zipfile
 from .models import DownloadError
 
 
+MAX_ARCHIVE_MEMBERS = 10_000
+MAX_ARCHIVE_TOTAL_BYTES = 20 * 1024 * 1024 * 1024  # 20 GiB
+MAX_ARCHIVE_COMPRESSION_RATIO = 100.0
+_RATIO_CHECK_MIN_BYTES = 1024 * 1024  # 1 MiB
+
+
 def _is_within_directory(base: Path, target: Path) -> bool:
     try:
         target.resolve().relative_to(base.resolve())
@@ -35,26 +41,54 @@ def safe_extract_archive(archive_path: Path, dest_dir: Path | None = None) -> Pa
 
     if name.endswith(".zip"):
         with zipfile.ZipFile(archive_path, "r") as zf:
-            for member in zf.infolist():
+            infos = zf.infolist()
+            if len(infos) > MAX_ARCHIVE_MEMBERS:
+                raise DownloadError(
+                    f"Blocked archive with too many entries ({len(infos)} > {MAX_ARCHIVE_MEMBERS})"
+                )
+            total_uncompressed = 0
+            for member in infos:
                 member_path = (resolved_root / member.filename).resolve()
                 if not _is_within_directory(resolved_root, member_path):
                     raise DownloadError(
                         f"Blocked unsafe archive member path (Zip-Slip): {member.filename}"
                     )
+                total_uncompressed += max(0, int(member.file_size))
+                if total_uncompressed > MAX_ARCHIVE_TOTAL_BYTES:
+                    raise DownloadError(
+                        "Blocked archive exceeding maximum uncompressed size limit"
+                    )
+                if member.file_size >= _RATIO_CHECK_MIN_BYTES and member.compress_size > 0:
+                    ratio = member.file_size / member.compress_size
+                    if ratio > MAX_ARCHIVE_COMPRESSION_RATIO:
+                        raise DownloadError(
+                            f"Blocked suspicious archive compression ratio ({ratio:.0f}x): {member.filename}"
+                        )
             zf.extractall(resolved_root)
         return target_dir
 
     if any(name.endswith(ext) for ext in (".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz")):
         with tarfile.open(archive_path, "r:*") as tf:
             members = tf.getmembers()
+            if len(members) > MAX_ARCHIVE_MEMBERS:
+                raise DownloadError(
+                    f"Blocked archive with too many entries ({len(members)} > {MAX_ARCHIVE_MEMBERS})"
+                )
+            total_uncompressed = 0
+            has_data_filter = hasattr(tarfile, "data_filter")
             # Track simulated symlink mappings so multi-step symlink chains cannot escape on Python <3.12
             symlink_map: dict[str, Path] = {}
             for member in members:
+                total_uncompressed += max(0, int(member.size))
+                if total_uncompressed > MAX_ARCHIVE_TOTAL_BYTES:
+                    raise DownloadError(
+                        "Blocked archive exceeding maximum uncompressed size limit"
+                    )
                 parts = Path(member.name).parts
                 cur = resolved_root
                 for part in parts:
                     cur = cur / part
-                    key = os.path.normcase(str(cur))
+                    key = os.path.normcase(os.path.normpath(str(cur)))
                     if key in symlink_map:
                         cur = symlink_map[key]
                 member_path = cur.resolve()
@@ -63,19 +97,33 @@ def safe_extract_archive(archive_path: Path, dest_dir: Path | None = None) -> Pa
                         f"Blocked unsafe tar member path (traversal): {member.name}"
                     )
                 if member.issym():
+                    if not has_data_filter:
+                        raise DownloadError(
+                            f"Blocked tar symlink on Python without data_filter: {member.name}"
+                        )
                     link_target = (member_path.parent / member.linkname).resolve()
                     if not _is_within_directory(resolved_root, link_target):
                         raise DownloadError(
                             f"Blocked unsafe tar symlink target: {member.name} -> {member.linkname}"
                         )
-                    symlink_map[os.path.normcase(str(member_path))] = link_target
+                    symlink_map[os.path.normcase(os.path.normpath(str(member_path)))] = link_target
                 elif member.islnk():
+                    if not has_data_filter:
+                        raise DownloadError(
+                            f"Blocked tar hardlink on Python without data_filter: {member.name}"
+                        )
                     # Hardlink targets in tarfile are relative to the extraction root, NOT member_path.parent
                     if Path(member.linkname).is_absolute():
                         raise DownloadError(
                             f"Blocked unsafe tar hardlink target: {member.name} -> {member.linkname}"
                         )
-                    link_target = (resolved_root / member.linkname).resolve()
+                    hl_cur = resolved_root
+                    for part in Path(member.linkname).parts:
+                        hl_cur = hl_cur / part
+                        hl_key = os.path.normcase(os.path.normpath(str(hl_cur)))
+                        if hl_key in symlink_map:
+                            hl_cur = symlink_map[hl_key]
+                    link_target = hl_cur.resolve()
                     if not _is_within_directory(resolved_root, link_target):
                         raise DownloadError(
                             f"Blocked unsafe tar hardlink target: {member.name} -> {member.linkname}"
@@ -84,7 +132,7 @@ def safe_extract_archive(archive_path: Path, dest_dir: Path | None = None) -> Pa
                     raise DownloadError(
                         f"Blocked unsafe tar special file: {member.name}"
                     )
-            if hasattr(tarfile, "data_filter"):
+            if has_data_filter:
                 tf.extractall(resolved_root, filter="data")
             else:
                 tf.extractall(resolved_root)

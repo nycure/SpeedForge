@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import ipaddress
 import json
-import random
+import secrets
 import socket
 import struct
 import time
@@ -24,7 +25,7 @@ _DNS_CLASS_IN = 1
 
 def build_dns_query(hostname: str, qtype: int = _DNS_TYPE_A, txid: int | None = None) -> tuple[int, bytes]:
     """Encode an RFC 1035 standard DNS UDP query packet."""
-    tid = txid if txid is not None else random.randint(0, 0xFFFF)
+    tid = txid if txid is not None else secrets.randbelow(0x10000)
     header = struct.pack("!HHHHHH", tid, 0x0100, 1, 0, 0, 0)
     ascii_host = hostname.strip().encode("idna").decode("ascii").rstrip(".")
     labels = ascii_host.split(".")
@@ -109,6 +110,13 @@ async def query_dns_over_interface(
             self.fut: asyncio.Future[bytes] = loop.create_future()
 
         def datagram_received(self, data: bytes, addr: Any) -> None:
+            if isinstance(addr, tuple) and len(addr) >= 2:
+                src_ip, src_port = str(addr[0]), int(addr[1])
+                if src_port != dns_port:
+                    return
+                with contextlib.suppress(ValueError):
+                    if ipaddress.ip_address(src_ip) != dns_addr:
+                        return
             if not self.fut.done():
                 self.fut.set_result(data)
 

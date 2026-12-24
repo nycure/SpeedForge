@@ -376,11 +376,28 @@ class HttpxH2BackendSession(BackendSession):
                         loc = resp.headers.get("location")
                         if loc:
                             next_url = urljoin(cur_url, loc)
+                            old_p = urlparse(cur_url)
+                            new_p = urlparse(next_url)
+                            old_origin = (
+                                old_p.scheme.lower(),
+                                (old_p.hostname or "").lower(),
+                                old_p.port or (443 if old_p.scheme.lower() == "https" else 80),
+                            )
+                            new_origin = (
+                                new_p.scheme.lower(),
+                                (new_p.hostname or "").lower(),
+                                new_p.port or (443 if new_p.scheme.lower() == "https" else 80),
+                            )
+                            is_cross_origin = old_origin != new_origin
+                            is_downgrade = old_p.scheme.lower() == "https" and new_p.scheme.lower() == "http"
                             hops += 1
                             cur_url = next_url
                             if cur_headers:
+                                drop = {"host"}
+                                if is_cross_origin or is_downgrade:
+                                    drop.update({"authorization", "proxy-authorization", "cookie"})
                                 cur_headers = {
-                                    k: v for k, v in cur_headers.items() if k.lower() != "host"
+                                    k: v for k, v in cur_headers.items() if k.lower() not in drop
                                 }
                             if resp.status_code == 303 or (
                                 resp.status_code in (301, 302) and cur_method not in ("GET", "HEAD")

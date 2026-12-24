@@ -3,13 +3,49 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from pathlib import Path
+import re
 from urllib.parse import urlparse
 
 from .engine import download_file
 from .models import DownloadError, InterfaceInfo
 from .post_actions import run_post_actions
 from .progress import ProgressReporter, resolve_reporter
+from .storage import sanitize_filename
 from .streams import download_stream, is_stream_manifest
+
+_WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+
+
+def _validate_batch_output_common(raw: str) -> str:
+    text = raw.strip()
+    if "\x00" in text:
+        raise DownloadError("Batch output path contains NUL byte")
+    if text.startswith(("\\\\", "//")):
+        raise DownloadError(f"Unsafe UNC/network path rejected in batch output: {text!r}")
+    norm_parts = text.replace("\\", "/").split("/")
+    if ".." in norm_parts:
+        raise DownloadError(f"Path traversal ('..') rejected in batch output: {text!r}")
+    return text
+
+
+def _resolve_batch_output(entry_output: str | None, output_dir: str | None) -> str | None:
+    if not entry_output:
+        return output_dir
+    text = _validate_batch_output_common(entry_output)
+    if not output_dir:
+        return text
+    if text.startswith(("/", "\\")) or _WIN_DRIVE_RE.match(text) or Path(text).is_absolute():
+        raise DownloadError(
+            f"Batch entry output cannot override --output directory with an absolute path: {text!r}"
+        )
+    base_dir = Path(output_dir).expanduser().resolve()
+    leaf = sanitize_filename(text.replace("\\", "/").split("/")[-1])
+    candidate = (base_dir / leaf).resolve()
+    try:
+        candidate.relative_to(base_dir)
+    except ValueError as exc:
+        raise DownloadError(f"Batch output escapes output directory: {text!r}") from exc
+    return str(candidate)
 
 
 @dataclass(frozen=True)
@@ -41,6 +77,8 @@ def parse_batch_file(path: Path) -> list[BatchEntry]:
         parsed = urlparse(url_str)
         if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
             raise DownloadError(f"Invalid URL on line {line_no} of {path}: {url_str!r}")
+        if out_name is not None:
+            out_name = _validate_batch_output_common(out_name)
         entries.append(BatchEntry(url=url_str, output=out_name))
     if not entries:
         raise DownloadError(f"No URLs found in batch file: {path}")
@@ -76,8 +114,8 @@ async def run_batch_downloads(
             if shared_stop.is_set():
                 return
             rep.log(f"\n[bold cyan][Job {idx}/{len(entries)}][/bold cyan] {entry.url}")
-            target_out = entry.output or output_dir
             try:
+                target_out = _resolve_batch_output(entry.output, output_dir)
                 detected_kind = is_stream_manifest(entry.url)
                 path_low = urlparse(entry.url).path.lower()
                 forced_mode = download_kwargs.get("stream_mode")

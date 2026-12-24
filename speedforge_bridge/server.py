@@ -69,6 +69,28 @@ from speedforge_core.updater import (
 )
 
 DEFAULT_SERVER_PORT = 9742
+_SENSITIVE_HEADERS = frozenset({"cookie", "authorization", "proxy-authorization"})
+_DANGEROUS_STARTFILE_EXTS = frozenset(
+    {
+        ".exe", ".msi", ".msp", ".bat", ".cmd", ".ps1", ".psm1",
+        ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta",
+        ".lnk", ".scr", ".pif", ".com", ".reg", ".cpl",
+    }
+)
+
+
+def _redact_headers(headers: dict[str, str]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for k, v in (headers or {}).items():
+        if str(k).lower() in _SENSITIVE_HEADERS:
+            out[k] = "[REDACTED]"
+        else:
+            out[k] = v
+    return out
+
+
+def _strip_sensitive_headers(headers: dict[str, str]) -> dict[str, str]:
+    return {k: v for k, v in (headers or {}).items() if str(k).lower() not in _SENSITIVE_HEADERS}
 
 
 # ---------------------------------------------------------------------------
@@ -138,12 +160,18 @@ class DownloadJob:
     cancel_requested: bool = field(default=False, repr=False)
     pause_for_schedule: bool = field(default=False, repr=False)
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self, *, include_secrets: bool = False) -> dict[str, Any]:
         pct = (
             round((self.completed_bytes / self.total_size) * 100.0, 2)
             if self.total_size and self.total_size > 0
             else (100.0 if self.status == "completed" else 0.0)
         )
+        if include_secrets and self.status not in ("completed", "cancelled"):
+            serialized_headers = dict(self.headers)
+        elif include_secrets:
+            serialized_headers = _strip_sensitive_headers(self.headers)
+        else:
+            serialized_headers = _redact_headers(self.headers)
         return {
             "id": self.id,
             "url": self.url,
@@ -159,7 +187,7 @@ class DownloadJob:
             "interfaces": self.interfaces,
             "error": self.error,
             "created_at": self.created_at,
-            "headers": self.headers,
+            "headers": serialized_headers,
             "mirrors": self.mirrors,
             "workers": self.workers,
             "extract": self.extract,
@@ -371,7 +399,7 @@ class DownloadQueueServer:
             pass
 
     def _save_queue(self) -> None:
-        payload = [job.to_dict() for job in self.jobs.values()]
+        payload = [job.to_dict(include_secrets=True) for job in self.jobs.values()]
         with contextlib.suppress(OSError):
             save_meta_atomic(self.queue_path, payload)
 
@@ -955,13 +983,32 @@ class DownloadQueueServer:
         job = self.jobs.get(request.match_info["id"])
         if not job:
             return web.json_response({"error": "Job not found"}, status=404)
+        if job.status != "completed":
+            return web.json_response({"error": "Only completed downloads can be opened"}, status=409)
         target = Path(job.output_path) if job.output_path else None
         if target is None or not target.exists() or not target.is_file():
             return web.json_response({"error": "File is not available on disk yet"}, status=400)
+        resolved_target = target.resolve()
+        allowed_roots = [self.download_dir.resolve()]
+        if job.save_dir:
+            with contextlib.suppress(OSError):
+                allowed_roots.append(Path(job.save_dir).expanduser().resolve())
+        if not any(
+            resolved_target == root or root in resolved_target.parents
+            for root in allowed_roots
+        ):
+            return web.json_response({"error": "Refusing to open file outside download folder"}, status=403)
+        open_target = resolved_target
+        opened_folder = False
+        if resolved_target.suffix.lower() in _DANGEROUS_STARTFILE_EXTS:
+            open_target = resolved_target.parent
+            opened_folder = True
         try:
             if sys.platform == "win32":
-                os.startfile(str(target))  # type: ignore[attr-defined]
-            return web.json_response({"ok": True, "path": str(target)})
+                os.startfile(str(open_target))  # type: ignore[attr-defined]
+            return web.json_response(
+                {"ok": True, "path": str(open_target), "opened_folder": opened_folder}
+            )
         except OSError as exc:
             return web.json_response({"error": str(exc)}, status=500)
 

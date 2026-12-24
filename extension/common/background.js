@@ -10,7 +10,8 @@ const DEFAULT_SETTINGS = {
   mediaSnifferEnabled: false,
   streamQuality: "best",
   disabledInterfaces: [],
-  excludedDomains: ["localhost", "127.0.0.1"],
+  forwardCookies: true,
+  excludedDomains: ["localhost", "127.0.0.1", "::1", "[::1]"],
   excludedExts: ["html", "htm", "crx", "xpi", "txt", "svg"]
 };
 
@@ -88,15 +89,45 @@ function getExtensionFromUrl(urlStr, filename) {
   return dot >= 0 ? candidate.slice(dot + 1).toLowerCase() : "";
 }
 
+function isPrivateOrLocalHost(rawHost) {
+  const host = String(rawHost || "").toLowerCase().replace(/^\[|\]$/g, "");
+  if (!host || host === "localhost" || host === "::1" || host === "0.0.0.0") return true;
+  if (/^127\./.test(host)) return true;
+  if (/^10\./.test(host)) return true;
+  if (/^192\.168\./.test(host)) return true;
+  if (/^169\.254\./.test(host)) return true;
+  const m172 = host.match(/^172\.(\d{1,3})\./);
+  if (m172) {
+    const second = Number(m172[1]);
+    if (second >= 16 && second <= 31) return true;
+  }
+  return false;
+}
+
 function isExcludedDomain(urlStr, excludedDomains) {
   try {
     const host = new URL(urlStr).hostname.toLowerCase();
+    if (isPrivateOrLocalHost(host)) return true;
     return excludedDomains.some((d) => {
       const clean = d.trim().toLowerCase();
       return clean && (host === clean || host.endsWith("." + clean));
     });
   } catch {
     return true;
+  }
+}
+
+function sanitizeReferer(referer, targetUrl) {
+  if (!referer) return "";
+  try {
+    const refUrl = new URL(referer);
+    const dstUrl = new URL(targetUrl);
+    if (refUrl.origin !== dstUrl.origin) {
+      return `${refUrl.origin}${refUrl.pathname}`;
+    }
+    return referer;
+  } catch {
+    return "";
   }
 }
 
@@ -113,9 +144,10 @@ async function isDaemonOnline(port) {
   }
 }
 
-async function collectCookiesHeader(urlStr) {
+async function collectCookiesHeader(urlStr, storeId) {
   try {
-    const cookies = await chrome.cookies.getAll({ url: urlStr });
+    const query = storeId ? { url: urlStr, storeId } : { url: urlStr };
+    const cookies = await chrome.cookies.getAll(query);
     if (!cookies || cookies.length === 0) return "";
     return cookies.map((c) => `${c.name}=${c.value}`).join("; ");
   } catch {
@@ -152,8 +184,11 @@ async function computeAllowedInterfaces(settings) {
   }
 }
 
-async function sendToDaemon({ url, filename, referer, settings, streamQuality }) {
-  const cookieHeader = await collectCookiesHeader(url);
+async function sendToDaemon({ url, filename, referer, settings, streamQuality, storeId, skipCookies }) {
+  const cookieHeader = (settings.forwardCookies === false || skipCookies)
+    ? ""
+    : await collectCookiesHeader(url, storeId);
+  const safeReferer = sanitizeReferer(referer, url);
   const allowed = await computeAllowedInterfaces(settings);
   const resp = await fetch(`http://127.0.0.1:${settings.port}/api/downloads`, {
     method: "POST",
@@ -165,7 +200,7 @@ async function sendToDaemon({ url, filename, referer, settings, streamQuality })
       url,
       filename: filename || undefined,
       cookies: cookieHeader || undefined,
-      referer: referer || undefined,
+      referer: safeReferer || undefined,
       user_agent: navigator.userAgent,
       source: "extension",
       stream_quality: streamQuality || settings.streamQuality || "best",
@@ -438,6 +473,10 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   }
 
   try {
+    if (isExcludedDomain(targetUrl, settings.excludedDomains)) {
+      notifyUser("SpeedForge Skipped", "Local or excluded domain was not sent to SpeedForge.");
+      return;
+    }
     const res = await sendToDaemon({
       url: targetUrl,
       filename: "",
@@ -454,6 +493,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 chrome.downloads.onCreated.addListener(async (item) => {
   try {
     if (item.byExtensionId) return;
+    if (item.incognito) return;
     const targetUrl = item.finalUrl || item.url;
     if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) return;
 

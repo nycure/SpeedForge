@@ -93,15 +93,47 @@ def _select_quality_item(items: list[tuple[int, int, object]], quality: str) -> 
     return max(items, key=lambda x: (x[1], x[0]))[2]
 
 
+MAX_MANIFEST_BYTES = 10 * 1024 * 1024  # 10 MiB
+MAX_DASH_SEGMENTS = 100_000
+
+
+def _url_origin(url: str) -> tuple[str, str, int]:
+    p = urlparse(url)
+    scheme = p.scheme.lower()
+    host = (p.hostname or "").lower()
+    port = p.port or (443 if scheme == "https" else 80)
+    return scheme, host, port
+
+
+def _strip_auth_headers_if_cross_origin(
+    headers: dict[str, str] | None, origin_url: str | None, target_url: str
+) -> dict[str, str] | None:
+    if not headers or not origin_url:
+        return headers
+    if _url_origin(origin_url) == _url_origin(target_url):
+        return headers
+    sensitive = {"authorization", "proxy-authorization", "cookie"}
+    return {k: v for k, v in headers.items() if k.lower() not in sensitive}
+
+
 async def _fetch_bytes(
     session: BackendSession,
     url: str,
     byte_range: tuple[int, int] | None = None,
+    *,
+    max_bytes: int | None = None,
 ) -> bytes:
     headers = {"Range": f"bytes={byte_range[0]}-{byte_range[1]}"} if byte_range else None
     async with session.request("GET", url, headers=headers, allow_redirects=True) as resp:
         resp.raise_for_status()
-        return await resp.read()
+        if max_bytes is None:
+            return await resp.read()
+        buf = bytearray()
+        async for chunk in resp.iter_chunked(65536):
+            buf.extend(chunk)
+            if len(buf) > max_bytes:
+                raise DownloadError(f"Response exceeds maximum allowed size ({max_bytes} bytes): {url}")
+        return bytes(buf)
 
 
 def parse_hls_master_extended(
@@ -376,6 +408,12 @@ def parse_dash_mpd(xml_text: str, base_url: str, quality: str = "best") -> dict[
                         cur_t = int(s_el.attrib["t"])
                     d = int(s_el.attrib["d"])
                     r = int(s_el.attrib.get("r", "0") or 0)
+                    if r < 0:
+                        raise DownloadError(f"Invalid negative DASH SegmentTimeline repeat count: {r}")
+                    if len(segs) + r + 1 > MAX_DASH_SEGMENTS:
+                        raise DownloadError(
+                            f"DASH manifest exceeds maximum segment limit ({MAX_DASH_SEGMENTS})"
+                        )
                     for _ in range(r + 1):
                         rel = _expand_dash_template(
                             media_tmpl,
@@ -391,6 +429,10 @@ def parse_dash_mpd(xml_text: str, base_url: str, quality: str = "best") -> dict[
                 duration = int(seg_tmpl.attrib.get("duration", "0") or 0)
                 if duration > 0 and total_duration_sec is not None:
                     count = max(1, int((total_duration_sec * timescale + duration - 1) // duration))
+                    if count > MAX_DASH_SEGMENTS:
+                        raise DownloadError(
+                            f"DASH manifest exceeds maximum segment limit ({MAX_DASH_SEGMENTS})"
+                        )
                     for idx in range(count):
                         num = start_num + idx
                         rel = _expand_dash_template(
@@ -754,7 +796,14 @@ async def download_stream(
             async with sess.request("GET", url, allow_redirects=True) as resp:
                 resp.raise_for_status()
                 manifest_final_url = resp.url
-                manifest_text = (await resp.read()).decode("utf-8", errors="replace")
+                buf = bytearray()
+                async for part in resp.iter_chunked(65536):
+                    buf.extend(part)
+                    if len(buf) > MAX_MANIFEST_BYTES:
+                        raise DownloadError(
+                            f"Stream manifest exceeds maximum size ({MAX_MANIFEST_BYTES} bytes)"
+                        )
+                manifest_text = bytes(buf).decode("utf-8", errors="replace")
                 manifest_iface = iface
                 break
         except Exception as exc:
@@ -902,7 +951,9 @@ async def download_stream(
             limit=2,
             ssl_setting=ssl_setting,
             timeout_sec=timeout_sec,
-            headers=req_headers,
+            headers=_strip_auth_headers_if_cross_origin(
+                req_headers, manifest_final_url, subtitle_playlists[0][1]
+            ) or {},
             proxy=proxy,
             per_iface_dns=per_iface_dns,
             use_doh=use_doh,
@@ -910,7 +961,7 @@ async def download_stream(
         try:
             for lang_label, sub_url in subtitle_playlists:
                 with contextlib.suppress(Exception):
-                    sub_raw = await _fetch_bytes(sub_sess, sub_url)
+                    sub_raw = await _fetch_bytes(sub_sess, sub_url, max_bytes=MAX_MANIFEST_BYTES)
                     sub_text = sub_raw.decode("utf-8", errors="replace")
                     if "#EXTM3U" in sub_text:
                         sub_segs = parse_hls_media_playlist(sub_text, sub_url)

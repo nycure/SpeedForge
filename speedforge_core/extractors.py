@@ -4,6 +4,7 @@ import asyncio
 from dataclasses import dataclass, field
 import importlib.util
 import re
+from urllib.parse import urlparse
 
 from .models import DownloadError
 from .storage import sanitize_filename
@@ -76,6 +77,9 @@ def resolve_media_url_sync(
 
     if not direct_url:
         raise DownloadError("yt-dlp could not find a direct downloadable stream URL")
+    parsed_direct = urlparse(str(direct_url))
+    if parsed_direct.scheme.lower() not in ("http", "https") or not parsed_direct.netloc:
+        raise DownloadError(f"yt-dlp returned unsupported URL scheme: {direct_url!r}")
 
     title = str(info.get("title") or "media")
     ext = re.sub(r"[^a-zA-Z0-9]", "", str(info.get("ext") or "mp4")) or "mp4"

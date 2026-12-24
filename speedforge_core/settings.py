@@ -20,18 +20,34 @@ DEFAULT_CATEGORY_FOLDERS: dict[str, tuple[str, ...]] = {
 }
 
 
-def validate_save_dir(raw_path: str | Path) -> Path:
+def _is_sensitive_save_dir(candidate: Path) -> bool:
+    norm = str(candidate).replace("/", "\\").lower().rstrip("\\")
+    blocked_suffixes = (
+        "\\microsoft\\windows\\start menu\\programs\\startup",
+        "\\.ssh",
+    )
+    if any(norm.endswith(s) or f"{s}\\" in norm for s in blocked_suffixes):
+        return True
+    return False
+
+
+def validate_save_dir(raw_path: str | Path, *, allow_unc: bool = False) -> Path:
     """Validate and ensure a local destination folder exists and is writable."""
     text = str(raw_path or "").strip()
     if not text or "\x00" in text:
         raise DownloadError("Save folder path cannot be empty")
-    if text.startswith("\\\\.\\"):
+    if text.startswith(("\\\\.\\", "\\\\?\\")):
         raise DownloadError(f"Unsafe device path rejected: {text!r}")
+    if not allow_unc and text.startswith(("\\\\", "//")):
+        raise DownloadError(f"UNC/network path rejected for save folder: {text!r}")
 
     try:
         candidate = Path(text).expanduser().resolve()
     except OSError as exc:
         raise DownloadError(f"Invalid save folder {text!r}: {exc}") from exc
+
+    if _is_sensitive_save_dir(candidate):
+        raise DownloadError(f"Sensitive system/persistence folder cannot be used as save folder: {candidate}")
 
     if candidate.name and candidate.name.upper() in WINDOWS_RESERVED_NAMES:
         raise DownloadError(f"Reserved Windows name cannot be used as folder: {candidate}")

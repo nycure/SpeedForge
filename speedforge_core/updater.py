@@ -59,6 +59,30 @@ def is_msix_package() -> bool:
         return False
 
 
+_ALLOWED_UPDATE_HOSTS = frozenset(
+    {
+        "github.com",
+        "api.github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+    }
+)
+
+
+def _is_trusted_update_url(url: str, *, allow_loopback_http: bool = False) -> bool:
+    try:
+        parsed = urlparse((url or "").strip())
+    except ValueError:
+        return False
+    scheme = parsed.scheme.lower()
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return False
+    if allow_loopback_http and scheme == "http" and host in ("127.0.0.1", "localhost", "::1"):
+        return True
+    return scheme == "https" and host in _ALLOWED_UPDATE_HOSTS
+
+
 def get_configured_repo() -> str:
     return os.environ.get("SPEEDFORGE_UPDATE_REPO", GITHUB_REPO).strip() or GITHUB_REPO
 
@@ -67,6 +91,8 @@ def parse_release_payload(payload: dict, current_version: str = APP_VERSION) -> 
     tag = str(payload.get("tag_name") or current_version)
     latest = tag.lstrip("vV")
     release_url = str(payload.get("html_url") or f"https://github.com/{get_configured_repo()}/releases")
+    if not _is_trusted_update_url(release_url):
+        release_url = f"https://github.com/{get_configured_repo()}/releases"
     notes = str(payload.get("body") or "")
 
     asset_url: str | None = None
@@ -79,6 +105,8 @@ def parse_release_payload(payload: dict, current_version: str = APP_VERSION) -> 
             continue
         name = str(asset.get("name") or "")
         dl_url = str(asset.get("browser_download_url") or "")
+        if dl_url and not _is_trusted_update_url(dl_url):
+            continue
         low = name.lower()
         if low.endswith(".sha256") and dl_url:
             sha_urls[low] = dl_url
@@ -251,9 +279,16 @@ async def download_and_verify_update(
     """Download the release installer via SpeedForge and verify its SHA-256 digest."""
     if not info.asset_url:
         raise DownloadError("No downloadable installer asset found for this release.")
-    dest_dir.mkdir(parents=True, exist_ok=True)
+    if not _is_trusted_update_url(info.asset_url, allow_loopback_http=True):
+        raise DownloadError(f"Refusing to download update from untrusted URL: {info.asset_url}")
+    dest_root = dest_dir.expanduser().resolve()
+    dest_root.mkdir(parents=True, exist_ok=True)
     target_name = sanitize_filename(info.asset_name or f"SpeedForge-Setup-{info.latest_version}-win64.exe")
-    out_path = (dest_dir / target_name).resolve()
+    out_path = (dest_root / target_name).resolve()
+    try:
+        out_path.relative_to(dest_root)
+    except ValueError as exc:
+        raise DownloadError(f"Update target path escapes destination directory: {target_name}") from exc
 
     resolved_sha = (expected_sha256 or await resolve_update_sha256(info, timeout_sec=timeout_sec) or "").strip().lower() or None
     if not resolved_sha:
