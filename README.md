@@ -18,6 +18,14 @@ Windows normally routes all traffic over a single adapter even when both Wi-Fi a
   <img src="docs/media/speedforge_readme_preview.gif" alt="SpeedForge bonding Wi-Fi and 5G USB Tethering in real time" width="820" />
 </p>
 
+<p align="center">
+  <strong>Demos:</strong>
+  <a href="https://www.youtube.com/watch?v=xACxFnEM2vs">Desktop App (48s)</a> ·
+  <a href="https://www.youtube.com/watch?v=xyy-07yCRFA">Browser Extension (36s)</a> ·
+  <a href="https://youtube.com/shorts/pYU6v0X491Y">Desktop Short</a> ·
+  <a href="https://youtube.com/shorts/SHnJIiozMY0">Extension Short</a>
+</p>
+
 ---
 
 ## How It Works

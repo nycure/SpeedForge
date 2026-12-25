@@ -315,7 +315,7 @@ class DownloadQueueServer:
         port: int = DEFAULT_SERVER_PORT,
         download_dir: Path | None = None,
         state_dir: Path | None = None,
-        max_jobs: int = 2,
+        max_jobs: int | None = None,
         default_workers: int = 4,
         auto_scale: bool = True,
         max_workers_per_iface: int = 12,
@@ -354,7 +354,11 @@ class DownloadQueueServer:
 
         self.queue_path = self.state_dir / "queue.json"
         self.token = load_or_create_server_token(self.state_dir)
-        self.max_jobs = max(1, max_jobs)
+        self.max_jobs = (
+            max(1, min(4, int(self.settings.max_jobs)))
+            if max_jobs is None
+            else max(1, int(max_jobs))
+        )
         self.default_workers = default_workers
         self.auto_scale = auto_scale
         self.max_workers_per_iface = max_workers_per_iface
@@ -399,6 +403,8 @@ class DownloadQueueServer:
         ask_where_to_save: bool | None = None,
         minimize_to_tray_on_close: bool | None = None,
         auto_category_folders: bool | None = None,
+        max_jobs: int | None = None,
+        custom_extension_ids: list[str] | str | None = None,
         recent_folder: str | None = None,
         schedule_enabled: bool | None = None,
         schedule_window: str | None = None,
@@ -418,8 +424,26 @@ class DownloadQueueServer:
             self.settings.ask_where_to_save = bool(ask_where_to_save)
         if minimize_to_tray_on_close is not None:
             self.settings.minimize_to_tray_on_close = bool(minimize_to_tray_on_close)
+        prev_max_jobs = self.max_jobs
         if auto_category_folders is not None:
             self.settings.auto_category_folders = bool(auto_category_folders)
+        if max_jobs is not None:
+            if isinstance(max_jobs, bool):
+                raise DownloadError("max_jobs must be an integer between 1 and 4.")
+            try:
+                parsed_mj = int(max_jobs)
+            except (TypeError, ValueError) as exc:
+                raise DownloadError("max_jobs must be an integer between 1 and 4.") from exc
+            if parsed_mj < 1 or parsed_mj > 4:
+                raise DownloadError("max_jobs must be between 1 and 4.")
+            self.settings.max_jobs = parsed_mj
+            self.max_jobs = parsed_mj
+        if custom_extension_ids is not None:
+            from speedforge_core.settings import normalize_chromium_extension_ids
+
+            self.settings.custom_extension_ids = normalize_chromium_extension_ids(
+                custom_extension_ids, strict=True
+            )
         if schedule_window is not None:
             self.settings.schedule_window = parse_time_window(str(schedule_window)).raw
         if schedule_enabled is not None:
@@ -436,6 +460,8 @@ class DownloadQueueServer:
             self.settings.start_with_windows = want_auto
         save_settings(self.settings, self.state_dir)
         self._apply_schedule_policy()
+        if self.max_jobs > prev_max_jobs:
+            self._schedule_pending()
         self._broadcast_snapshot()
         return self.settings
 
@@ -1296,11 +1322,39 @@ class DownloadQueueServer:
     async def _handle_install_native_host(self, request: web.Request) -> web.Response:
         try:
             from .native_host import install_native_host
+            from speedforge_core.settings import normalize_chromium_extension_ids
 
-            await asyncio.to_thread(install_native_host)
-            return web.json_response(
-                {"ok": True, "message": "Native Messaging host registered for Edge, Chrome & Firefox."}
+            raw_body: dict[str, Any] = {}
+            with contextlib.suppress(Exception):
+                parsed = await request.json()
+                if isinstance(parsed, dict):
+                    raw_body = parsed
+
+            if "extension_ids" in raw_body:
+                clean_ids = normalize_chromium_extension_ids(raw_body.get("extension_ids"), strict=True)
+                self.update_settings(custom_extension_ids=clean_ids)
+            else:
+                clean_ids = list(self.settings.custom_extension_ids)
+
+            await asyncio.to_thread(
+                install_native_host,
+                state_dir=self.state_dir,
+                extension_ids=clean_ids or None,
             )
+            extra = (
+                f" (including {len(clean_ids)} custom ID{'s' if len(clean_ids) != 1 else ''})"
+                if clean_ids
+                else ""
+            )
+            return web.json_response(
+                {
+                    "ok": True,
+                    "extension_ids": clean_ids,
+                    "message": f"Native Messaging host registered for Edge, Chrome/Brave & Firefox{extra}. Reload your unpacked extension to connect.",
+                }
+            )
+        except DownloadError as exc:
+            return web.json_response({"error": str(exc)}, status=400)
         except Exception as exc:
             return web.json_response({"error": str(exc)}, status=500)
 
@@ -1371,6 +1425,10 @@ class DownloadQueueServer:
                 ask_where_to_save=body.get("ask_where_to_save"),
                 minimize_to_tray_on_close=body.get("minimize_to_tray_on_close"),
                 auto_category_folders=body.get("auto_category_folders"),
+                max_jobs=body.get("max_jobs"),
+                custom_extension_ids=(
+                    body.get("custom_extension_ids") if "custom_extension_ids" in body else None
+                ),
                 schedule_enabled=body.get("schedule_enabled"),
                 schedule_window=body.get("schedule_window"),
                 schedule_power_action=body.get("schedule_power_action"),

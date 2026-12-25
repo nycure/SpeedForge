@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import json
 from pathlib import Path
+import re
 import sys
 from typing import Any
 
@@ -63,6 +64,50 @@ def validate_save_dir(raw_path: str | Path, *, allow_unc: bool = False) -> Path:
     return candidate
 
 
+_CHROMIUM_EXT_ID_RE = re.compile(r"^[a-p]{32}$")
+
+
+def normalize_chromium_extension_ids(
+    raw_ids: list[str] | str | None,
+    *,
+    strict: bool = False,
+) -> list[str]:
+    """Normalize and validate Chromium extension IDs (bare 32-char a-p or chrome-extension:// URL)."""
+    if raw_ids is None:
+        return []
+    tokens: list[str]
+    if isinstance(raw_ids, str):
+        tokens = [t for t in re.split(r"[\s,;]+", raw_ids.strip()) if t]
+    elif isinstance(raw_ids, list):
+        tokens = []
+        for item in raw_ids:
+            tokens.extend(t for t in re.split(r"[\s,;]+", str(item).strip()) if t)
+    else:
+        if strict:
+            raise DownloadError("custom_extension_ids must be a list or comma-separated string.")
+        return []
+
+    seen: set[str] = set()
+    cleaned: list[str] = []
+    for tok in tokens:
+        candidate = tok.strip().lower()
+        if candidate.startswith("chrome-extension://"):
+            candidate = candidate[len("chrome-extension://"):]
+        candidate = candidate.split("/", 1)[0].strip()
+        if not candidate:
+            continue
+        if not _CHROMIUM_EXT_ID_RE.fullmatch(candidate):
+            if strict:
+                raise DownloadError(
+                    f"Invalid Chromium extension ID {tok!r}. Expected a 32-character ID using letters a–p."
+                )
+            continue
+        if candidate not in seen:
+            seen.add(candidate)
+            cleaned.append(candidate)
+    return cleaned
+
+
 @dataclass
 class AppSettings:
     default_download_dir: str = field(default_factory=lambda: str((Path.home() / "Downloads").resolve()))
@@ -70,6 +115,8 @@ class AppSettings:
     ask_where_to_save: bool = True
     minimize_to_tray_on_close: bool = True
     auto_category_folders: bool = False
+    max_jobs: int = 2
+    custom_extension_ids: list[str] = field(default_factory=list)
     schedule_enabled: bool = False
     schedule_window: str = "01:00-07:00"
     schedule_power_action: str = "none"
@@ -82,6 +129,8 @@ class AppSettings:
             "ask_where_to_save": bool(self.ask_where_to_save),
             "minimize_to_tray_on_close": bool(self.minimize_to_tray_on_close),
             "auto_category_folders": bool(self.auto_category_folders),
+            "max_jobs": max(1, min(4, int(self.max_jobs))),
+            "custom_extension_ids": list(self.custom_extension_ids),
             "schedule_enabled": bool(self.schedule_enabled),
             "schedule_window": self.schedule_window,
             "schedule_power_action": self.schedule_power_action,
@@ -93,6 +142,12 @@ class AppSettings:
         fallback = str((Path.home() / "Downloads").resolve())
         default_dir = str(raw.get("default_download_dir") or fallback).strip() or fallback
         recents = [str(p).strip() for p in (raw.get("recent_folders") or []) if str(p).strip()]
+        try:
+            parsed_max_jobs = int(raw.get("max_jobs", 2))
+        except (TypeError, ValueError):
+            parsed_max_jobs = 2
+        parsed_max_jobs = max(1, min(4, parsed_max_jobs))
+        ext_ids = normalize_chromium_extension_ids(raw.get("custom_extension_ids"), strict=False)
         raw_win = str(raw.get("schedule_window") or "01:00-07:00").strip()
         try:
             clean_win = parse_time_window(raw_win).raw
@@ -107,6 +162,8 @@ class AppSettings:
             ask_where_to_save=bool(raw.get("ask_where_to_save", True)),
             minimize_to_tray_on_close=bool(raw.get("minimize_to_tray_on_close", True)),
             auto_category_folders=bool(raw.get("auto_category_folders", False)),
+            max_jobs=parsed_max_jobs,
+            custom_extension_ids=ext_ids,
             schedule_enabled=bool(raw.get("schedule_enabled", False)),
             schedule_window=clean_win,
             schedule_power_action=raw_power,

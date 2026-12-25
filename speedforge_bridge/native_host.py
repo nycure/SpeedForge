@@ -267,7 +267,10 @@ def build_native_host_manifests(
     launcher_path: Path,
     extension_ids: list[str] | None = None,
 ) -> tuple[dict, dict]:
-    origins = [f"chrome-extension://{eid.strip()}/" for eid in (extension_ids or []) if eid.strip()]
+    from speedforge_core.settings import normalize_chromium_extension_ids
+
+    clean_ids = normalize_chromium_extension_ids(extension_ids, strict=False)
+    origins = [f"chrome-extension://{eid}/" for eid in clean_ids]
     chrome_origins = list(origins) if origins else ["chrome-extension://REPLACE_WITH_YOUR_EXTENSION_ID/"]
     edge_default = f"chrome-extension://{DEFAULT_EDGE_EXTENSION_ID}/"
     edge_origins = list(origins) if origins else [edge_default]

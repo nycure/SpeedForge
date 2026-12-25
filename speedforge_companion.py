@@ -95,14 +95,33 @@ def main(argv: list[str] | None = None) -> int:
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
     dl_dir = Path(args.download_dir) if args.download_dir else None
+    from speedforge_bridge.prompt_queue import NativeSavePromptQueue
+
+    prompt_q: list[NativeSavePromptQueue] = []
+
+    def _on_confirm_save(job) -> None:
+        if prompt_q:
+            prompt_q[0].enqueue(job.id)
+
     srv = DownloadQueueServer(
         host="127.0.0.1",
         port=args.port,
         download_dir=dl_dir,
         notify=True,
+        confirm_save_handler=_on_confirm_save,
     )
+    pq = NativeSavePromptQueue(srv)
+    prompt_q.append(pq)
+
+    async def _serve_with_prompts() -> None:
+        pq.set_loop(asyncio.get_running_loop())
+        try:
+            await run_queue_server(srv)
+        finally:
+            pq.stop()
+
     try:
-        asyncio.run(run_queue_server(srv))
+        asyncio.run(_serve_with_prompts())
     except KeyboardInterrupt:
         return 0
     except Exception:

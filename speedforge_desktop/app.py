@@ -128,7 +128,7 @@ class SpeedForgeDesktopApp:
         port: int = 9742,
         download_dir: Path | None = None,
         state_dir: Path | None = None,
-        max_jobs: int = 2,
+        max_jobs: int | None = None,
         default_workers: int = 4,
         auto_scale: bool = True,
         backend: str = "auto",

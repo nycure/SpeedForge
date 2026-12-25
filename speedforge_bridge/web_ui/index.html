@@ -990,6 +990,15 @@
         <label class="check-row" id="rowTrayClose"><input type="checkbox" id="setTrayClose" /> Minimize to tray on close</label>
         <label class="check-row" id="rowClipboard"><input type="checkbox" id="setClipboard" /> Monitor clipboard for download URLs</label>
         <label class="check-row" style="margin-bottom:0;"><input type="checkbox" id="setAutostart" /> Start minimized when Windows signs in</label>
+        <div class="field" style="margin-top:10px;margin-bottom:0;">
+          <label class="field-label" for="setMaxJobs">Max Concurrent Downloads</label>
+          <select id="setMaxJobs" style="max-width:160px;">
+            <option value="1">1 at a time</option>
+            <option value="2">2 at a time (default)</option>
+            <option value="3">3 at a time</option>
+            <option value="4">4 at a time</option>
+          </select>
+        </div>
       </div>
 
       <div class="section-group">
@@ -1014,6 +1023,11 @@
         <div class="tool-row">
           <span id="torrentStatus">Torrents (libtorrent): Checking...</span>
           <span class="mono" style="font-size:11.5px;color:var(--muted-foreground);" id="appVersionLbl"></span>
+        </div>
+        <div class="field" style="margin-top:10px;">
+          <label class="field-label" for="setCustomExtIds">Custom Unpacked Extension ID(s) <span style="font-weight:400;color:var(--muted-foreground);">(Brave / Chrome)</span></label>
+          <input id="setCustomExtIds" type="text" class="mono" placeholder="32-letter ID(s), comma-separated" />
+          <div style="font-size:11px;color:var(--muted-foreground);margin-top:4px;">Optional — paste your unpacked extension ID so Native Messaging auto-connects without manual token setup.</div>
         </div>
         <div class="inline-group" style="margin-top:10px;flex-wrap:wrap;">
           <button type="button" class="sm" id="installNativeBtn">Install Browser Native Host</button>
@@ -2066,6 +2080,8 @@
       document.getElementById("setTrayClose").checked = Boolean(currentSettings.minimize_to_tray_on_close);
       document.getElementById("setClipboard").checked = Boolean(currentSettings.clipboard_watch);
       document.getElementById("setAutostart").checked = Boolean(currentSettings.start_with_windows);
+      document.getElementById("setMaxJobs").value = String(currentSettings.max_jobs || 2);
+      document.getElementById("setCustomExtIds").value = Array.isArray(currentSettings.custom_extension_ids) ? currentSettings.custom_extension_ids.join(", ") : "";
       document.getElementById("schedEnabledChk").checked = Boolean(currentSettings.schedule_enabled);
       document.getElementById("schedWindowInput").value = currentSettings.schedule_window || "01:00-07:00";
       document.getElementById("schedPowerSelect").value = currentSettings.schedule_power_action || "none";
@@ -2425,6 +2441,8 @@
             minimize_to_tray_on_close: document.getElementById("setTrayClose").checked,
             clipboard_watch: document.getElementById("setClipboard").checked,
             start_with_windows: document.getElementById("setAutostart").checked,
+            max_jobs: Number(document.getElementById("setMaxJobs").value) || 2,
+            custom_extension_ids: document.getElementById("setCustomExtIds").value.trim(),
             schedule_enabled: document.getElementById("schedEnabledChk").checked,
             schedule_window: document.getElementById("schedWindowInput").value.trim(),
             schedule_power_action: document.getElementById("schedPowerSelect").value,
@@ -2445,7 +2463,16 @@
     document.getElementById("installNativeBtn").onclick = async () => {
       const notice = document.getElementById("updateNotice");
       try {
-        const res = await api("/api/tools/install-native-host", { method: "POST" });
+        const rawIds = document.getElementById("setCustomExtIds").value.trim();
+        const res = await api("/api/tools/install-native-host", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ extension_ids: rawIds }),
+        });
+        if (Array.isArray(res.extension_ids)) {
+          currentSettings.custom_extension_ids = res.extension_ids;
+          document.getElementById("setCustomExtIds").value = res.extension_ids.join(", ");
+        }
         notice.style.color = "#059669";
         notice.textContent = res.message || "Native Messaging host installed.";
       } catch (err) {
