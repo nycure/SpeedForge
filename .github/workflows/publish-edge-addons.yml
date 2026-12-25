@@ -1,0 +1,137 @@
+name: Publish Edge Extension to Partner Center
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Published release tag to submit (e.g. v1.4.4)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish-edge:
+    runs-on: ubuntu-latest
+    environment:
+      name: edge-addons
+      url: https://partner.microsoft.com/en-us/dashboard/microsoftedge/overview
+    steps:
+      - name: Set up Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+
+      - name: Resolve release tag and version
+        id: meta
+        env:
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          TAG="${EVENT_TAG:-$INPUT_TAG}"
+          if [ -z "$TAG" ]; then
+            echo "Error: Could not resolve release tag." >&2
+            exit 1
+          fi
+          VER="${TAG#v}"
+          VER="${VER#V}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Download exact Chromium ZIP from published GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VER: ${{ steps.meta.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          mkdir -p /tmp/edge/src
+          ASSET="SpeedForge-Extension-Chromium-${VER}.zip"
+          gh release download "$TAG" --repo "$REPO" --pattern "$ASSET" --dir /tmp/edge
+          unzip -q "/tmp/edge/${ASSET}" -d /tmp/edge/src
+          MANIFEST_VER="$(node -p "require('/tmp/edge/src/manifest.json').version")"
+          if [ "$MANIFEST_VER" != "$VER" ]; then
+            echo "Version mismatch: manifest.json=${MANIFEST_VER}, release=${VER}" >&2
+            exit 1
+          fi
+          echo "Verified ${ASSET} (manifest version ${MANIFEST_VER})"
+
+      - name: Upload and submit extension to Microsoft Edge Add-ons API v1.1
+        env:
+          EDGE_PRODUCT_ID: ${{ secrets.EDGE_PRODUCT_ID }}
+          EDGE_CLIENT_ID: ${{ secrets.EDGE_CLIENT_ID }}
+          EDGE_API_KEY: ${{ secrets.EDGE_API_KEY }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VER: ${{ steps.meta.outputs.version }}
+        run: |
+          if [ -z "$EDGE_PRODUCT_ID" ] || [ -z "$EDGE_CLIENT_ID" ] || [ -z "$EDGE_API_KEY" ]; then
+            echo "Error: EDGE_PRODUCT_ID, EDGE_CLIENT_ID, and EDGE_API_KEY must be set in repository or edge-addons environment secrets." >&2
+            exit 1
+          fi
+
+          BASE_URL="https://api.addons.microsoftedge.microsoft.com/v1/products/${EDGE_PRODUCT_ID}/submissions"
+          ASSET="/tmp/edge/SpeedForge-Extension-Chromium-${VER}.zip"
+
+          echo "Uploading ${ASSET} to Edge Partner Center draft..."
+          UPLOAD_HEADERS="/tmp/edge/upload_headers.txt"
+          UPLOAD_BODY="/tmp/edge/upload_body.txt"
+          HTTP_CODE="$(curl -sS -o "$UPLOAD_BODY" -D "$UPLOAD_HEADERS" -w "%{http_code}" \
+            -X POST "${BASE_URL}/draft/package" \
+            -H "Authorization: ApiKey ${EDGE_API_KEY}" \
+            -H "X-ClientID: ${EDGE_CLIENT_ID}" \
+            -H "Content-Type: application/zip" \
+            --data-binary "@${ASSET}")"
+
+          if [ "$HTTP_CODE" -ne 202 ]; then
+            echo "Upload failed with HTTP ${HTTP_CODE}:" >&2
+            cat "$UPLOAD_BODY" >&2
+            exit 1
+          fi
+
+          OP_ID="$(awk 'tolower($1)=="location:" {sub(/\r$/,"",$2); print $2}' "$UPLOAD_HEADERS" | tail -n1)"
+          if [ -z "$OP_ID" ]; then
+            echo "Error: Missing Location operation ID header from upload response." >&2
+            exit 1
+          fi
+          echo "Upload accepted (operation ${OP_ID}). Polling status..."
+
+          STATUS="InProgress"
+          for i in $(seq 1 30); do
+            sleep 5
+            OP_JSON="$(curl -sS -X GET "${BASE_URL}/draft/package/operations/${OP_ID}" \
+              -H "Authorization: ApiKey ${EDGE_API_KEY}" \
+              -H "X-ClientID: ${EDGE_CLIENT_ID}")"
+            STATUS="$(node -e "const d = JSON.parse(process.argv[1]); console.log(d.status || '');" "$OP_JSON")"
+            echo "Attempt ${i}: status=${STATUS}"
+            if [ "$STATUS" = "Succeeded" ]; then
+              break
+            elif [ "$STATUS" = "Failed" ]; then
+              echo "Edge package validation failed:" >&2
+              echo "$OP_JSON" >&2
+              exit 1
+            fi
+          done
+
+          if [ "$STATUS" != "Succeeded" ]; then
+            echo "Error: Timed out waiting for Edge package upload (last status: ${STATUS})." >&2
+            exit 1
+          fi
+
+          echo "Submitting draft for Edge certification..."
+          PUB_BODY="/tmp/edge/pub_body.txt"
+          PUB_CODE="$(curl -sS -o "$PUB_BODY" -w "%{http_code}" \
+            -X POST "${BASE_URL}" \
+            -H "Authorization: ApiKey ${EDGE_API_KEY}" \
+            -H "X-ClientID: ${EDGE_CLIENT_ID}" \
+            -H "Content-Type: application/json" \
+            -d "{\"notes\":\"Automated release from GitHub Actions for ${TAG}\"}")"
+
+          if [ "$PUB_CODE" -ne 202 ] && [ "$PUB_CODE" -ne 200 ]; then
+            echo "Submission failed with HTTP ${PUB_CODE}:" >&2
+            cat "$PUB_BODY" >&2
+            exit 1
+          fi
+          echo "Submitted SpeedForge ${TAG} to Microsoft Edge Add-ons (HTTP ${PUB_CODE})."
