@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "SpeedForge — Wi-Fi + 5G Download Combiner",
-  "version": "1.4.4",
+  "version": "1.4.5",
   "description": "Combine Wi-Fi and 5G USB tethering speeds natively in your browser using the lightweight SpeedForge Companion helper.",
   "permissions": [
     "downloads",

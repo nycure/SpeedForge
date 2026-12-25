@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "speedforge"
-version = "1.4.4"
+version = "1.4.5"
 description = "SpeedForge — Multi-interface Windows Download Combiner (Wi-Fi + 5G USB Tethering)"
 readme = "README.md"
 requires-python = ">=3.11"
