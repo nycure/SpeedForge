@@ -14,6 +14,10 @@
 
 Windows normally routes all traffic over a single adapter even when both Wi-Fi and Phone USB Tethering are connected. **SpeedForge** bypasses that bottleneck by bonding multiple network interfaces directly at the TCP/UDP socket layer (`IP_UNICAST_IF` / `IPV6_UNICAST_IF`), letting one download pull byte ranges across both connections simultaneously.
 
+<p align="center">
+  <img src="docs/media/speedforge_readme_preview.gif" alt="SpeedForge bonding Wi-Fi and 5G USB Tethering in real time" width="820" />
+</p>
+
 ---
 
 ## How It Works
