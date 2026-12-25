@@ -270,6 +270,10 @@ Outputs are written to `dist/`.
 
 ---
 
-## License
+## License & Notice
 
-MIT License — see [LICENSE](LICENSE).
+Copyright (c) 2026 Nitin Yadav (`nycure`).  
+The source code is licensed under the **MIT License** — see [LICENSE](LICENSE).
+
+### Trademark & Official Builds
+The **SpeedForge** name, logo, and official releases (GitHub Releases, PyPI, Winget, Microsoft Store, Microsoft Edge Add-ons, and Firefox AMO) are maintained solely by `nycure`. Unofficial builds or modified forks may not use the **SpeedForge** name or logo, publish packages under the official name, or imply endorsement by `nycure`.
