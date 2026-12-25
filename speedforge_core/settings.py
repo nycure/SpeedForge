@@ -116,6 +116,7 @@ class AppSettings:
     minimize_to_tray_on_close: bool = True
     auto_category_folders: bool = False
     max_jobs: int = 2
+    max_speed_bps: int = 0
     custom_extension_ids: list[str] = field(default_factory=list)
     schedule_enabled: bool = False
     schedule_window: str = "01:00-07:00"
@@ -130,6 +131,7 @@ class AppSettings:
             "minimize_to_tray_on_close": bool(self.minimize_to_tray_on_close),
             "auto_category_folders": bool(self.auto_category_folders),
             "max_jobs": max(1, min(4, int(self.max_jobs))),
+            "max_speed_bps": max(0, int(self.max_speed_bps)),
             "custom_extension_ids": list(self.custom_extension_ids),
             "schedule_enabled": bool(self.schedule_enabled),
             "schedule_window": self.schedule_window,
@@ -147,6 +149,10 @@ class AppSettings:
         except (TypeError, ValueError):
             parsed_max_jobs = 2
         parsed_max_jobs = max(1, min(4, parsed_max_jobs))
+        try:
+            parsed_max_speed = max(0, int(raw.get("max_speed_bps", 0) or 0))
+        except (TypeError, ValueError):
+            parsed_max_speed = 0
         ext_ids = normalize_chromium_extension_ids(raw.get("custom_extension_ids"), strict=False)
         raw_win = str(raw.get("schedule_window") or "01:00-07:00").strip()
         try:
@@ -163,6 +169,7 @@ class AppSettings:
             minimize_to_tray_on_close=bool(raw.get("minimize_to_tray_on_close", True)),
             auto_category_folders=bool(raw.get("auto_category_folders", False)),
             max_jobs=parsed_max_jobs,
+            max_speed_bps=parsed_max_speed,
             custom_extension_ids=ext_ids,
             schedule_enabled=bool(raw.get("schedule_enabled", False)),
             schedule_window=clean_win,

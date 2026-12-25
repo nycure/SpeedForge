@@ -990,14 +990,20 @@
         <label class="check-row" id="rowTrayClose"><input type="checkbox" id="setTrayClose" /> Minimize to tray on close</label>
         <label class="check-row" id="rowClipboard"><input type="checkbox" id="setClipboard" /> Monitor clipboard for download URLs</label>
         <label class="check-row" style="margin-bottom:0;"><input type="checkbox" id="setAutostart" /> Start minimized when Windows signs in</label>
-        <div class="field" style="margin-top:10px;margin-bottom:0;">
-          <label class="field-label" for="setMaxJobs">Max Concurrent Downloads</label>
-          <select id="setMaxJobs" style="max-width:160px;">
-            <option value="1">1 at a time</option>
-            <option value="2">2 at a time (default)</option>
-            <option value="3">3 at a time</option>
-            <option value="4">4 at a time</option>
-          </select>
+        <div class="field" style="margin-top:10px;margin-bottom:0;display:flex;gap:12px;flex-wrap:wrap;">
+          <div>
+            <label class="field-label" for="setMaxJobs">Max Concurrent Downloads</label>
+            <select id="setMaxJobs" style="max-width:170px;">
+              <option value="1">1 at a time</option>
+              <option value="2">2 at a time (default)</option>
+              <option value="3">3 at a time</option>
+              <option value="4">4 at a time</option>
+            </select>
+          </div>
+          <div style="flex:1;min-width:160px;">
+            <label class="field-label" for="setMaxSpeed">Global Speed Limit</label>
+            <input id="setMaxSpeed" type="text" class="mono" placeholder="0 = unlimited (e.g. 5MB/s, 20Mbps)" />
+          </div>
         </div>
       </div>
 
@@ -2081,6 +2087,8 @@
       document.getElementById("setClipboard").checked = Boolean(currentSettings.clipboard_watch);
       document.getElementById("setAutostart").checked = Boolean(currentSettings.start_with_windows);
       document.getElementById("setMaxJobs").value = String(currentSettings.max_jobs || 2);
+      const curSpd = Number(currentSettings.max_speed_bps) || 0;
+      document.getElementById("setMaxSpeed").value = curSpd > 0 ? `${(curSpd / 1e6).toFixed(curSpd % 1e6 === 0 ? 0 : 2)}MB/s` : "";
       document.getElementById("setCustomExtIds").value = Array.isArray(currentSettings.custom_extension_ids) ? currentSettings.custom_extension_ids.join(", ") : "";
       document.getElementById("schedEnabledChk").checked = Boolean(currentSettings.schedule_enabled);
       document.getElementById("schedWindowInput").value = currentSettings.schedule_window || "01:00-07:00";
@@ -2442,6 +2450,7 @@
             clipboard_watch: document.getElementById("setClipboard").checked,
             start_with_windows: document.getElementById("setAutostart").checked,
             max_jobs: Number(document.getElementById("setMaxJobs").value) || 2,
+            max_speed_bps: document.getElementById("setMaxSpeed").value.trim() || "0",
             custom_extension_ids: document.getElementById("setCustomExtIds").value.trim(),
             schedule_enabled: document.getElementById("schedEnabledChk").checked,
             schedule_window: document.getElementById("schedWindowInput").value.trim(),

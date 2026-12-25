@@ -27,6 +27,7 @@ async def download_single_stream(
     proxy: str | None = None,
     per_iface_dns: bool = False,
     use_doh: bool = False,
+    rate_limiter: object | None = None,
 ) -> dict[str, int]:
     """Fallback single-stream download with interface failover and EMA speed smoothing."""
     rep = resolve_reporter(reporter)
@@ -90,6 +91,10 @@ async def download_single_stream(
                         async for block in resp.iter_chunked(STREAM_READ_SIZE):
                             if stop_event.is_set():
                                 raise KeyboardInterrupt()
+                            if rate_limiter is not None:
+                                await rate_limiter.acquire(len(block), stop_event=stop_event)
+                                if stop_event.is_set():
+                                    raise KeyboardInterrupt()
                             f.write(block)
                             n = len(block)
                             bytes_written += n

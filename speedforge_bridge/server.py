@@ -38,6 +38,7 @@ from speedforge_core.post_actions import (
     run_post_actions,
     set_windows_autostart,
 )
+from speedforge_core.rate_limit import AsyncTokenBucket, parse_rate_limit
 from speedforge_core.settings import (
     AppSettings,
     load_settings,
@@ -359,6 +360,7 @@ class DownloadQueueServer:
             if max_jobs is None
             else max(1, int(max_jobs))
         )
+        self._global_rate_limiter = AsyncTokenBucket(self.settings.max_speed_bps)
         self.default_workers = default_workers
         self.auto_scale = auto_scale
         self.max_workers_per_iface = max_workers_per_iface
@@ -404,6 +406,7 @@ class DownloadQueueServer:
         minimize_to_tray_on_close: bool | None = None,
         auto_category_folders: bool | None = None,
         max_jobs: int | None = None,
+        max_speed_bps: int | str | None = None,
         custom_extension_ids: list[str] | str | None = None,
         recent_folder: str | None = None,
         schedule_enabled: bool | None = None,
@@ -438,6 +441,10 @@ class DownloadQueueServer:
                 raise DownloadError("max_jobs must be between 1 and 4.")
             self.settings.max_jobs = parsed_mj
             self.max_jobs = parsed_mj
+        if max_speed_bps is not None:
+            parsed_spd = parse_rate_limit(max_speed_bps)
+            self.settings.max_speed_bps = parsed_spd
+            self._global_rate_limiter.set_rate(parsed_spd)
         if custom_extension_ids is not None:
             from speedforge_core.settings import normalize_chromium_extension_ids
 
@@ -1426,6 +1433,7 @@ class DownloadQueueServer:
                 minimize_to_tray_on_close=body.get("minimize_to_tray_on_close"),
                 auto_category_folders=body.get("auto_category_folders"),
                 max_jobs=body.get("max_jobs"),
+                max_speed_bps=body.get("max_speed_bps") if "max_speed_bps" in body else None,
                 custom_extension_ids=(
                     body.get("custom_extension_ids") if "custom_extension_ids" in body else None
                 ),
@@ -1736,6 +1744,7 @@ class DownloadQueueServer:
                         backend=self.backend,
                         manual_ips=self.manual_ips,
                         hot_plug=(not self.manual_ips),
+                        global_limiter=self._global_rate_limiter,
                         external_stop_event=job.stop_event,
                         progress_callback=on_progress,
                         quiet=True,

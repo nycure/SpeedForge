@@ -138,6 +138,7 @@ class InterfaceRuntime:
     ttfb_ewma_sec: float = 0.0
     byte_cap: int | None = None
     reserved_cap_bytes: int = 0
+    rate_limiter: object | None = None
     fallback_backends_tried: set[str] = field(default_factory=set)
     retired_sessions: list[BackendSession] = field(default_factory=list)
     _last_bytes: int = 0
@@ -243,6 +244,7 @@ class DownloadCoordinator:
         allow_tail_split: bool,
         max_net_retries: int,
         adaptive_chunk_bytes: bool = False,
+        global_rate_limiter: object | None = None,
     ) -> None:
         self.total_size = total_size
         self.tracker = tracker
@@ -251,6 +253,7 @@ class DownloadCoordinator:
         self.allow_tail_split = allow_tail_split
         self.max_net_retries = max_net_retries
         self.adaptive_chunk_bytes = adaptive_chunk_bytes
+        self.global_rate_limiter = global_rate_limiter
         self._next_chunk_id = (max((c.chunk_id for c in chunks), default=0)) + 1
         self._iface_bps: dict[int, float] = {}
         self.cond = asyncio.Condition()

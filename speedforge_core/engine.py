@@ -30,6 +30,7 @@ from .probe import (
     probe_url_on_interface,
 )
 from .progress import ProgressBar, ProgressReporter, ProgressTask, resolve_reporter
+from .rate_limit import AsyncTokenBucket, resolve_iface_rate_limit
 from .resolver import InterfaceAwareResolver
 from .scheduler import (
     BDPScaler,
@@ -118,6 +119,8 @@ async def watchdog_loop(
     all_offline_since: float | None = None
     last_checkpoint = time.monotonic()
     last_hotplug_scan = time.monotonic()
+    last_loop_mono = last_checkpoint
+    last_loop_wall = time.time()
     hotplug_cooldown: dict[str, float] = {}
     resolvers_list = extra_resolvers if extra_resolvers is not None else []
 
@@ -127,6 +130,24 @@ async def watchdog_loop(
             break
 
         now = time.monotonic()
+        wall_now = time.time()
+        # 0. Sleep/wake or prolonged OS pause recovery — reset transient stall & quarantine timers
+        if (wall_now - last_loop_wall) > 10.0 or (now - last_loop_mono) > 10.0:
+            all_offline_since = None
+            hotplug_cooldown.clear()
+            last_hotplug_scan = 0.0
+            for iface in ifaces:
+                if not iface.permanently_blocked and not iface.cap_reached:
+                    iface.quarantined_until = 0.0
+                    iface.consecutive_net_errors = 0
+                iface._last_rate_time = now
+            async with coordinator.cond:
+                for chunk in coordinator.in_flight.values():
+                    chunk.last_progress_time = now
+                    chunk.rate_window_start = now
+                    chunk.rate_window_bytes = 0
+        last_loop_mono = now
+        last_loop_wall = wall_now
 
         # 1. Periodic crash-safe checkpoint
         if coordinator.dirty_meta and (now - last_checkpoint >= 2.0):
@@ -290,20 +311,28 @@ async def watchdog_loop(
                     }
                 )
 
-        # 4. RTT/TTFT-adaptive stall & trickle-stall detection
+        # 4. RTT/TTFT-adaptive stall & trickle-stall detection (respect intentional rate limits)
         iface_by_idx = {iface.idx: iface for iface in ifaces}
         max_other_bps = max((iface.ema_bps for iface in ifaces), default=0.0)
+        glob_lim = getattr(coordinator, "global_rate_limiter", None)
+        glob_rate = getattr(glob_lim, "rate_bps", 0) if glob_lim is not None else 0
         async with coordinator.cond:
             for chunk in list(coordinator.in_flight.values()):
                 if chunk.attempt_task is None or chunk.attempt_task.done():
                     continue
                 owner = iface_by_idx.get(chunk.iface_idx)
+                owner_lim = getattr(owner, "rate_limiter", None) if owner is not None else None
+                owner_rate = getattr(owner_lim, "rate_bps", 0) if owner_lim is not None else 0
+                throttled = (glob_rate > 0) or (owner_rate > 0)
                 eff_stall = owner.adaptive_stall_timeout(stall_timeout_sec) if owner else stall_timeout_sec
+                if throttled:
+                    eff_stall = max(eff_stall, stall_timeout_sec * 1.5)
                 eff_trickle = owner.adaptive_trickle_window(12.0) if owner else 12.0
                 stalled_for = now - chunk.last_progress_time
                 window_dt = now - chunk.rate_window_start
                 trickle_stalled = (
-                    window_dt >= eff_trickle
+                    (not throttled)
+                    and window_dt >= eff_trickle
                     and (chunk.rate_window_bytes / window_dt) < 4096
                     and max_other_bps >= 100 * 1024
                 )
@@ -342,6 +371,9 @@ async def download_file(
     backend: str = "auto",
     stream_quality: str = "best",
     iface_caps: dict[str, int] | None = None,
+    max_speed_bps: int = 0,
+    iface_limits: dict[str, int] | None = None,
+    global_limiter: AsyncTokenBucket | None = None,
     proxy: str | None = None,
     use_doh: bool = False,
     external_stop_event: asyncio.Event | None = None,
@@ -479,6 +511,11 @@ async def download_file(
                 else "unknown size"
             )
             rep.log(f"[green]File:[/green] {final_path} ({size_label})")
+            ss_limiter = (
+                global_limiter
+                if global_limiter is not None
+                else (AsyncTokenBucket(max_speed_bps) if max_speed_bps > 0 else None)
+            )
             per_iface_bytes = await download_single_stream(
                 canonical,
                 compatible,
@@ -493,6 +530,7 @@ async def download_file(
                 proxy=proxy,
                 per_iface_dns=per_iface_dns and not proxy,
                 use_doh=use_doh,
+                rate_limiter=ss_limiter,
             )
             if expected_sha256:
                 actual = await asyncio.to_thread(compute_sha256, part_path)
@@ -608,6 +646,11 @@ async def download_file(
         missing = tracker.missing_intervals(total_size)
         chunks = build_initial_chunks(missing, chunk_bytes, max_retries=max_retries)
 
+        eff_global_limiter = (
+            global_limiter
+            if global_limiter is not None
+            else (AsyncTokenBucket(max_speed_bps) if max_speed_bps > 0 else None)
+        )
         coordinator = DownloadCoordinator(
             total_size=total_size,
             tracker=tracker,
@@ -615,6 +658,7 @@ async def download_file(
             allow_tail_split=allow_tail_split,
             max_net_retries=max(max_retries * 4, 20),
             adaptive_chunk_bytes=(chunk_mb == 0),
+            global_rate_limiter=eff_global_limiter,
         )
 
         async def _bridge_stop() -> None:
@@ -715,6 +759,11 @@ async def download_file(
                             scaler=scaler,
                             mirrors=mirror_targets,
                             byte_cap=resolve_iface_byte_cap(iface, iface_caps),
+                            rate_limiter=(
+                                AsyncTokenBucket(lim)
+                                if (lim := resolve_iface_rate_limit(iface, iface_limits))
+                                else None
+                            ),
                         )
                     )
 

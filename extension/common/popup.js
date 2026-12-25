@@ -214,10 +214,42 @@ async function refreshTabMedia(settings) {
 }
 
 function renderAdapters(ifacesBox, ifaces, settings) {
+  const modeBar = document.getElementById("modeBar");
   const disabled = new Set((settings.disabledInterfaces || []).map((x) => x.toLowerCase()));
+  const enabledList = ifaces.filter((i) => !disabled.has(i.name.toLowerCase()));
   const sig = ifaces.map((i) => `${i.name}|${i.ip}|${disabled.has(i.name.toLowerCase())}`).join(",");
   if (sig === lastIfaceSig) return;
   lastIfaceSig = sig;
+
+  if (modeBar) {
+    modeBar.innerHTML = "";
+    if (ifaces.length >= 2) {
+      modeBar.style.display = "flex";
+      const allActive = enabledList.length === ifaces.length || enabledList.length === 0;
+      const addModePill = (label, active, nextDisabled) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "mode-pill" + (active ? " active" : "");
+        btn.textContent = label;
+        btn.onclick = async () => {
+          lastIfaceSig = null;
+          await chrome.storage.local.set({ disabledInterfaces: nextDisabled });
+          refresh();
+        };
+        modeBar.appendChild(btn);
+      };
+      addModePill("Bonded (All)", allActive, []);
+      for (const iface of ifaces) {
+        const onlyThis = enabledList.length === 1 && enabledList[0].name.toLowerCase() === iface.name.toLowerCase();
+        const disableOthers = ifaces
+          .filter((o) => o.name.toLowerCase() !== iface.name.toLowerCase())
+          .map((o) => o.name);
+        addModePill(`${iface.name} only`, onlyThis, disableOthers);
+      }
+    } else {
+      modeBar.style.display = "none";
+    }
+  }
 
   ifacesBox.innerHTML = "";
   if (!ifaces.length) {

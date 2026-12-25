@@ -164,6 +164,22 @@
       cursor: pointer;
     }
     .iface-pill input { accent-color: var(--primary); margin: 0; }
+    .mode-bar { display: none; flex-wrap: wrap; gap: 5px; margin-bottom: 6px; }
+    .mode-pill {
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--muted-foreground);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .mode-pill.active {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: var(--primary-foreground);
+    }
     .popup-msg {
       font-size: 11px;
       color: var(--red);
@@ -392,6 +408,7 @@
     <button class="primary" id="saveQuickToken">Save Token</button>
   </div>
 
+  <div id="modeBar" class="mode-bar" role="group" aria-label="Adapter mode"></div>
   <div id="ifacesBox" class="ifaces"></div>
   <div id="popupMsg" class="popup-msg" role="alert"></div>
 

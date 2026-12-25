@@ -26,6 +26,7 @@ from speedforge_bridge.server import (
     run_queue_server,
 )
 from speedforge_core.adapter_stats import parse_iface_caps
+from speedforge_core.rate_limit import parse_iface_limits, parse_rate_limit
 from speedforge_core.batch import parse_batch_file, run_batch_downloads
 from speedforge_core.benchmark import DEFAULT_BENCHMARK_URL, run_bonding_benchmark
 from speedforge_core.engine import download_file
@@ -152,6 +153,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--iface-cap",
         nargs="+",
         help="Metered per-interface byte budget, e.g. --iface-cap 'Ethernet 2=2GB' 'Wi-Fi=500MB'",
+    )
+    parser.add_argument(
+        "--max-speed",
+        default="0",
+        help="Global speed limit, e.g. '5MB/s', '20Mbps', or '0' for unlimited (default: 0)",
+    )
+    parser.add_argument(
+        "--iface-limit",
+        nargs="+",
+        help="Per-interface speed limit, e.g. --iface-limit 'Ethernet 2=5MB/s' 'Wi-Fi=10Mbps'",
     )
     parser.add_argument(
         "--no-auto-scale",
@@ -697,6 +708,8 @@ def main() -> int:
         headers = parse_headers(args.header)
         iface_workers_map = parse_iface_workers(args.iface_workers)
         iface_caps_map = parse_iface_caps(args.iface_cap)
+        max_speed_bps = parse_rate_limit(args.max_speed)
+        iface_limits_map = parse_iface_limits(args.iface_limit)
         if args.user_agent:
             headers["User-Agent"] = args.user_agent
 
@@ -748,6 +761,8 @@ def main() -> int:
                     include_ipv6=args.ipv6,
                     backend=args.backend,
                     iface_caps=iface_caps_map,
+                    max_speed_bps=max_speed_bps,
+                    iface_limits=iface_limits_map,
                     proxy=args.proxy,
                     use_doh=args.doh,
                     verbose=args.verbose,
@@ -851,6 +866,8 @@ def main() -> int:
                     backend=args.backend,
                     stream_quality=args.quality,
                     iface_caps=iface_caps_map,
+                    max_speed_bps=max_speed_bps,
+                    iface_limits=iface_limits_map,
                     proxy=args.proxy,
                     use_doh=args.doh,
                     verbose=args.verbose,

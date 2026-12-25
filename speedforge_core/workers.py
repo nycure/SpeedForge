@@ -487,6 +487,20 @@ async def _execute_chunk_attempt(
                 resp.close()
                 break
             piece = block if len(block) <= allowed else block[:allowed]
+            if iface.rate_limiter is not None:
+                await iface.rate_limiter.acquire(
+                    len(piece),
+                    stop_event=coordinator.stop_event,
+                    done_event=coordinator.done_event,
+                )
+            if coordinator.global_rate_limiter is not None:
+                await coordinator.global_rate_limiter.acquire(
+                    len(piece),
+                    stop_event=coordinator.stop_event,
+                    done_event=coordinator.done_event,
+                )
+            if coordinator.stop_event.is_set() or coordinator.done_event.is_set():
+                break
             buf.extend(piece)
             chunk.reserved_end += len(piece)
             chunk.last_progress_time = time.monotonic()
