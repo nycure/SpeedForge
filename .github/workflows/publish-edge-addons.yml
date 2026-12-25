@@ -17,7 +17,7 @@ jobs:
   publish-edge:
     runs-on: ubuntu-latest
     environment:
-      name: edge-addons
+      name: edge-store
       url: https://partner.microsoft.com/en-us/dashboard/microsoftedge/overview
     steps:
       - name: Set up Node.js 22
@@ -68,7 +68,7 @@ jobs:
           VER: ${{ steps.meta.outputs.version }}
         run: |
           if [ -z "$EDGE_PRODUCT_ID" ] || [ -z "$EDGE_CLIENT_ID" ] || [ -z "$EDGE_API_KEY" ]; then
-            echo "Error: EDGE_PRODUCT_ID, EDGE_CLIENT_ID, and EDGE_API_KEY must be set in repository or edge-addons environment secrets." >&2
+            echo "Error: EDGE_PRODUCT_ID, EDGE_CLIENT_ID, and EDGE_API_KEY must be set in repository or edge-store environment secrets." >&2
             exit 1
           fi
 
