@@ -472,7 +472,7 @@ def test_updater_semver_and_release_payload_and_sha256(tmp_path):
 
 def test_packaging_manifests_valid_and_branded(capsys):
     assert APP_NAME == "SpeedForge"
-    assert APP_VERSION == "1.4.3"
+    assert APP_VERSION == "1.4.4"
     assert GITHUB_REPO == "nycure/SpeedForge"
 
     pyproj = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
