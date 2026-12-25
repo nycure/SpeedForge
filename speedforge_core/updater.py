@@ -21,7 +21,7 @@ from .storage import compute_sha256, safe_unlink, sanitize_filename
 # Base64-encoded raw 32-byte Ed25519 public key for detached .sig verification.
 # Populate once you generate a keypair via `packaging/sign_update.py --generate-keypair`
 # and store the private key in GitHub Secret `SPEEDFORGE_UPDATE_SIGNING_KEY`.
-PINNED_UPDATE_PUBLIC_KEY_B64 = ""
+PINNED_UPDATE_PUBLIC_KEY_B64 = "mP77WIjkxW+3qI/QF1iTle4IpYSFqnd3HMwGnMa2C+8="
 
 
 @dataclass(frozen=True)

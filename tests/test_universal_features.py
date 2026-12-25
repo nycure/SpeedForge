@@ -693,7 +693,14 @@ def test_updater_sidecar_sha256_download_and_mismatch_rejection(tmp_path):
             assert resolved == real_sha
 
             candidates = [InterfaceInfo("Wi-Fi", "127.0.0.1", 500)]
-            dl_path = await download_and_verify_update(info, tmp_path / "dl", candidates)
+            # Unsigned mock release must be rejected while PINNED_UPDATE_PUBLIC_KEY_B64 is active
+            with pytest.raises(DownloadError, match="Ed25519 signature"):
+                await download_and_verify_update(info, tmp_path / "unsigned_dl", candidates)
+            assert not (tmp_path / "unsigned_dl" / "SpeedForge-Setup-1.2.0-win64.exe").exists()
+
+            dl_path = await download_and_verify_update(
+                info, tmp_path / "dl", candidates, public_key_b64=""
+            )
             assert dl_path.exists()
             assert verify_update_sha256(dl_path, real_sha)
             assert launch_installer(dl_path, dry_run=True) == [str(dl_path)]
@@ -704,6 +711,7 @@ def test_updater_sidecar_sha256_download_and_mismatch_rejection(tmp_path):
                     tmp_path / "bad_dl",
                     candidates,
                     expected_sha256="f" * 64,
+                    public_key_b64="",
                 )
             assert not (tmp_path / "bad_dl" / "SpeedForge-Setup-1.2.0-win64.exe").exists()
         finally:
