@@ -1523,19 +1523,258 @@
         const wCount = Number(v.workers) || 0;
         const connLabel = wCount ? `${wCount} ${wCount === 1 ? "connection" : "connections"}` : "0 connections";
         return `
-          <div class="adapter-card" style="background:${pal.bg};border-color:${pal.border};border-left-color:${pal.stroke};">
+          <div class="adapter-card" data-adapter-name="${escHtml(k)}" style="background:${pal.bg};border-color:${pal.border};border-left-color:${pal.stroke};">
             <span class="adapter-card-name" style="color:${pal.text};">
               <span class="adapter-icon" style="color:${pal.stroke};">${getAdapterIcon(k)}</span>
               ${escHtml(k)}
             </span>
             <div class="adapter-card-stats">
-              <span>Downloaded <strong>${fmtBytes(v.bytes)}</strong></span>
-              <span>Speed <strong>${fmtSpeed(v.bps)}</strong></span>
-              <span>${connLabel}</span>
+              <span>Downloaded <strong data-field="bytes">${fmtBytes(v.bytes)}</strong></span>
+              <span>Speed <strong data-field="speed">${fmtSpeed(v.bps)}</strong></span>
+              <span data-field="conns">${connLabel}</span>
             </div>
           </div>
         `;
       }).join("");
+    }
+
+    function sortedIfaceEntries(interfacesObj) {
+      return Object.entries(interfacesObj || {}).sort((a, b) => a[0].localeCompare(b[0]));
+    }
+
+    function buildMetricsHtml(job, safePct, ifaceEntries) {
+      const totalConns = ifaceEntries.reduce((acc, [, v]) => acc + (Number(v.workers) || 0), 0);
+      const etaStr = fmtEta(job);
+      const metricItems = [
+        `<span class="metric-item">Downloaded: <strong>${fmtBytes(job.completed_bytes)} / ${job.total_size ? fmtBytes(job.total_size) : "?"}</strong></span>`,
+        `<span class="metric-item"><strong>${safePct.toFixed(1)}%</strong></span>`,
+      ];
+      if (job.status === "downloading") {
+        metricItems.push(`<span class="metric-item speed-txt">Speed: <strong>${fmtSpeed(job.speed_bps)} (${fmtMbps(job.speed_bps)})</strong></span>`);
+        if (etaStr) metricItems.push(`<span class="metric-item">ETA: <strong>${escHtml(etaStr)}</strong></span>`);
+      }
+      if (totalConns > 0 && job.status === "downloading") {
+        metricItems.push(`<span class="metric-item"><strong>${totalConns}</strong> ${totalConns === 1 ? "connection" : "connections"}</span>`);
+      }
+      return metricItems.join("");
+    }
+
+    function jobStructSig(job, ifaceEntries, shaVal) {
+      const hasPicker = currentHealth.has_folder_picker !== false ? "1" : "0";
+      const ifaceKey = ifaceEntries.map(([k]) => k).join("\0");
+      return [
+        job.status || "",
+        job.save_dir || "",
+        job.error || "",
+        shaVal || "",
+        hasPicker,
+        ifaceKey,
+      ].join("\u001f");
+    }
+
+    function buildJobRowElement(job, ifaceEntries, safePct, shaVal, structSig) {
+      const row = document.createElement("div");
+      row.className = "job-row";
+      row.dataset.jobId = String(job.id);
+      row.dataset.structSig = structSig;
+
+      const safeStatus = escHtml(job.status);
+      const statusLabel = escHtml(String(job.status || "").replace(/_/g, " "));
+      const rawStatusIcon = getStatusIcon(job.status);
+      const statusIconHtml = rawStatusIcon ? `<span class="status-icon" aria-hidden="true">${rawStatusIcon}</span>` : "";
+      const metricsHtml = buildMetricsHtml(job, safePct, ifaceEntries);
+
+      let adapterSectionHtml = "";
+      if (ifaceEntries.length === 1) {
+        const [onlyName, onlyStats] = ifaceEntries[0];
+        const onlyPal = adapterPalette(onlyName);
+        const isOpen = expandedSingleAdapters.has(job.id);
+        adapterSectionHtml = `
+          <div class="adapter-toggle-wrap">
+            <button type="button" class="adapter-toggle-btn" data-toggle-job="${escHtml(job.id)}" aria-expanded="${isOpen}">
+              <span class="caret">&#9656;</span>
+              <span>1</span>
+              <span class="adapter-toggle-icon" style="color:${onlyPal.stroke};" aria-hidden="true">${getAdapterIcon(onlyName)}</span>
+              <span><strong>${escHtml(onlyName)}:</strong> <span class="mono" data-field="toggle-speed">${fmtSpeed(onlyStats.bps)}</span></span>
+            </button>
+            <div class="adapter-breakdown" style="display:${isOpen ? "grid" : "none"};">${buildAdapterCardsHtml(ifaceEntries)}</div>
+          </div>
+        `;
+      } else if (ifaceEntries.length >= 2) {
+        adapterSectionHtml = `<div class="adapter-breakdown">${buildAdapterCardsHtml(ifaceEntries)}</div>`;
+      }
+
+      row.innerHTML = `
+        <div class="job-head">
+          <div class="job-title">${escHtml(job.filename || job.url)}</div>
+          <span class="status-tag ${safeStatus}">${statusIconHtml}${statusLabel}</span>
+        </div>
+        <div class="progress-track"><div class="progress-fill ${job.status === "completed" ? "done" : ""}" style="width:${safePct}%"></div></div>
+        <div class="job-stats-line">${metricsHtml}</div>
+        <div class="job-action-line">
+          ${job.save_dir ? `<button type="button" class="folder-link" title="Open folder in Explorer">${ICONS.folder}<span>Save to: <strong>${escHtml(job.save_dir)}</strong></span></button>` : '<span></span>'}
+          <div class="actions"></div>
+        </div>
+        ${adapterSectionHtml}
+        ${job.error ? `<div class="job-err">${escHtml(job.error)}</div>` : ""}
+        ${shaVal ? `<div class="sha-box"><span class="mono" style="color:var(--muted-foreground);">SHA-256</span><span class="sha-val mono">${escHtml(shaVal)}</span><button class="sm copy-sha-btn">Copy</button><button class="sm close-sha-btn" aria-label="Hide checksum">&times;</button></div>` : ""}
+      `;
+
+      const folderBtn = row.querySelector(".folder-link");
+      if (folderBtn) {
+        folderBtn.onclick = async () => {
+          try { await api(`/api/downloads/${job.id}/open-folder`, { method: "POST" }); }
+          catch (err) { toast(err.message, "err"); }
+        };
+      }
+
+      const toggleBtn = row.querySelector(".adapter-toggle-btn");
+      if (toggleBtn) {
+        toggleBtn.onclick = () => {
+          const expanded = expandedSingleAdapters.has(job.id);
+          if (expanded) expandedSingleAdapters.delete(job.id);
+          else expandedSingleAdapters.add(job.id);
+          const nowOpen = !expanded;
+          toggleBtn.setAttribute("aria-expanded", String(nowOpen));
+          const panel = toggleBtn.nextElementSibling;
+          if (panel) panel.style.display = nowOpen ? "grid" : "none";
+        };
+      }
+
+      if (shaVal) {
+        row.querySelector(".copy-sha-btn").onclick = async () => {
+          await navigator.clipboard.writeText(shaVal);
+          toast("SHA-256 copied", "ok");
+        };
+        row.querySelector(".close-sha-btn").onclick = () => {
+          shaResults.delete(job.id);
+          renderJobs(lastJobs);
+        };
+      }
+
+      const act = row.querySelector(".actions");
+      const addBtn = (text, iconSvg, fn, cls = "sm") => {
+        const b = document.createElement("button");
+        b.className = cls;
+        b.innerHTML = `${iconSvg}<span>${escHtml(text)}</span>`;
+        b.onclick = async () => {
+          b.disabled = true;
+          try { await fn(); }
+          catch (err) { toast(err.message, "err"); }
+          finally { b.disabled = false; }
+        };
+        act.appendChild(b);
+      };
+
+      if (job.status === "awaiting_save") {
+        addBtn("Choose Folder & Start", ICONS.folder, () => openAddModal({ existingJob: job }), "sm primary");
+      }
+      if (job.status === "waiting_schedule") {
+        addBtn("Start Now", ICONS.play, async () => { await api(`/api/downloads/${job.id}/resume`, { method: "POST" }); await refreshOnce(); }, "sm primary");
+      }
+      if (job.status === "downloading" || job.status === "queued" || job.status === "waiting_schedule") {
+        addBtn("Pause", ICONS.pause, async () => { await api(`/api/downloads/${job.id}/pause`, { method: "POST" }); await refreshOnce(); });
+      }
+      if (job.status === "paused" || job.status === "failed") {
+        addBtn("Resume", ICONS.play, async () => { await api(`/api/downloads/${job.id}/resume`, { method: "POST" }); await refreshOnce(); });
+      }
+      if (job.status === "completed") {
+        addBtn("Open File", ICONS.file, () => api(`/api/downloads/${job.id}/open-file`, { method: "POST" }));
+        addBtn("Open Folder", ICONS.folder, () => api(`/api/downloads/${job.id}/open-folder`, { method: "POST" }));
+        addBtn("SHA-256", ICONS.shield, async () => {
+          const res = await api(`/api/downloads/${job.id}/sha256`, { method: "POST" });
+          shaResults.set(job.id, res.sha256);
+          renderJobs(lastJobs);
+          toast("SHA-256 ready", "ok");
+        });
+      }
+      addBtn("Copy URL", ICONS.copy, async () => {
+        await navigator.clipboard.writeText(job.url);
+        toast("URL copied", "ok");
+      });
+      if (
+        currentHealth.has_folder_picker !== false &&
+        ["queued", "paused", "awaiting_save", "waiting_schedule"].includes(job.status)
+      ) {
+        addBtn("Folder", ICONS.folder, async () => {
+          const res = await api(`/api/downloads/${job.id}/folder`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ browse: true }),
+          });
+          if (!res.cancelled) {
+            toast("Folder updated", "ok");
+            await refreshOnce();
+          }
+        });
+      }
+      if (["downloading", "queued", "paused", "awaiting_save", "waiting_schedule"].includes(job.status)) {
+        addBtn("Cancel", ICONS.cancel, async () => { await api(`/api/downloads/${job.id}/cancel`, { method: "POST" }); await refreshOnce(); }, "sm danger");
+      } else {
+        addBtn("Remove", ICONS.trash, async () => {
+          await api(`/api/downloads/${job.id}`, { method: "DELETE" });
+          shaResults.delete(job.id);
+          expandedSingleAdapters.delete(job.id);
+          await refreshOnce();
+        });
+      }
+
+      row.dataset.metricsSig = metricsHtml;
+      return row;
+    }
+
+    function patchJobRowInPlace(row, job, ifaceEntries, safePct) {
+      const titleText = job.filename || job.url;
+      const titleEl = row.querySelector(".job-title");
+      if (titleEl && titleEl.textContent !== titleText) {
+        titleEl.textContent = titleText;
+      }
+
+      const fillEl = row.querySelector(".progress-fill");
+      if (fillEl) {
+        const nextWidth = `${safePct}%`;
+        if (fillEl.style.width !== nextWidth) fillEl.style.width = nextWidth;
+      }
+
+      const metricsHtml = buildMetricsHtml(job, safePct, ifaceEntries);
+      if (row.dataset.metricsSig !== metricsHtml) {
+        const statsEl = row.querySelector(".job-stats-line");
+        if (statsEl) statsEl.innerHTML = metricsHtml;
+        row.dataset.metricsSig = metricsHtml;
+      }
+
+      if (ifaceEntries.length === 1) {
+        const toggleSpd = row.querySelector('[data-field="toggle-speed"]');
+        if (toggleSpd) {
+          const txt = fmtSpeed(ifaceEntries[0][1].bps);
+          if (toggleSpd.textContent !== txt) toggleSpd.textContent = txt;
+        }
+      }
+
+      const adapterCards = row.querySelectorAll(".adapter-card[data-adapter-name]");
+      for (const [k, v] of ifaceEntries) {
+        let card = null;
+        for (const el of adapterCards) {
+          if (el.dataset.adapterName === k) { card = el; break; }
+        }
+        if (!card) continue;
+        const bEl = card.querySelector('[data-field="bytes"]');
+        if (bEl) {
+          const bTxt = fmtBytes(v.bytes);
+          if (bEl.textContent !== bTxt) bEl.textContent = bTxt;
+        }
+        const sEl = card.querySelector('[data-field="speed"]');
+        if (sEl) {
+          const sTxt = fmtSpeed(v.bps);
+          if (sEl.textContent !== sTxt) sEl.textContent = sTxt;
+        }
+        const cEl = card.querySelector('[data-field="conns"]');
+        if (cEl) {
+          const wCount = Number(v.workers) || 0;
+          const cTxt = wCount ? `${wCount} ${wCount === 1 ? "connection" : "connections"}` : "0 connections";
+          if (cEl.textContent !== cTxt) cEl.textContent = cTxt;
+        }
+      }
     }
 
     function renderJobs(jobs) {
@@ -1568,181 +1807,69 @@
       const visible = jobs.filter(j => matchesFilter(j, activeFilter));
 
       if (!visible.length) {
-        list.innerHTML = `
-          <div class="empty-state">
-            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            <div class="empty-title">${jobs.length ? "No downloads in this filter" : "Ready for your next download"}</div>
-            <div class="empty-sub">${jobs.length ? "Switch filter tabs above to view other downloads." : "Paste any URL (Ctrl+V), drop a link, or click Add URL."}</div>
-            ${jobs.length ? "" : '<button class="primary sm" id="emptyAddBtn">+ Add URL</button>'}
-          </div>
-        `;
-        const emptyBtn = document.getElementById("emptyAddBtn");
-        if (emptyBtn) emptyBtn.onclick = () => openAddModal();
+        const emptyKey = jobs.length ? "filtered" : "empty";
+        if (list.dataset.emptyState !== emptyKey) {
+          list.innerHTML = `
+            <div class="empty-state">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <div class="empty-title">${jobs.length ? "No downloads in this filter" : "Ready for your next download"}</div>
+              <div class="empty-sub">${jobs.length ? "Switch filter tabs above to view other downloads." : "Paste any URL (Ctrl+V), drop a link, or click Add URL."}</div>
+              ${jobs.length ? "" : '<button class="primary sm" id="emptyAddBtn">+ Add URL</button>'}
+            </div>
+          `;
+          list.dataset.emptyState = emptyKey;
+          const emptyBtn = document.getElementById("emptyAddBtn");
+          if (emptyBtn) emptyBtn.onclick = () => openAddModal();
+        }
         return;
       }
 
-      list.innerHTML = "";
+      if (list.dataset.emptyState) {
+        list.innerHTML = "";
+        delete list.dataset.emptyState;
+      }
+
+      const existingRows = new Map();
+      for (const child of list.children) {
+        if (child.dataset && child.dataset.jobId) {
+          existingRows.set(child.dataset.jobId, child);
+        }
+      }
+
+      const visibleIds = new Set(visible.map(j => String(j.id)));
+      for (const [id, el] of existingRows.entries()) {
+        if (!visibleIds.has(id)) {
+          el.remove();
+          existingRows.delete(id);
+        }
+      }
+
+      let cursor = list.firstElementChild;
       for (const job of visible) {
-        const row = document.createElement("div");
-        row.className = "job-row";
+        const id = String(job.id);
         const safePct = Math.max(0, Math.min(100, Number(job.progress_pct) || 0));
-        const safeStatus = escHtml(job.status);
-        const statusLabel = escHtml(String(job.status || "").replace(/_/g, " "));
-        const rawStatusIcon = getStatusIcon(job.status);
-        const statusIconHtml = rawStatusIcon ? `<span class="status-icon" aria-hidden="true">${rawStatusIcon}</span>` : "";
-        const ifaceEntries = Object.entries(job.interfaces || {});
-        const totalConns = ifaceEntries.reduce((acc, [, v]) => acc + (Number(v.workers) || 0), 0);
-        const etaStr = fmtEta(job);
-
-        const metricItems = [
-          `<span class="metric-item">Downloaded: <strong>${fmtBytes(job.completed_bytes)} / ${job.total_size ? fmtBytes(job.total_size) : "?"}</strong></span>`,
-          `<span class="metric-item"><strong>${safePct.toFixed(1)}%</strong></span>`,
-        ];
-        if (job.status === "downloading") {
-          metricItems.push(`<span class="metric-item speed-txt">Speed: <strong>${fmtSpeed(job.speed_bps)} (${fmtMbps(job.speed_bps)})</strong></span>`);
-          if (etaStr) metricItems.push(`<span class="metric-item">ETA: <strong>${escHtml(etaStr)}</strong></span>`);
-        }
-        if (totalConns > 0 && job.status === "downloading") {
-          metricItems.push(`<span class="metric-item"><strong>${totalConns}</strong> ${totalConns === 1 ? "connection" : "connections"}</span>`);
-        }
-        const metricsHtml = metricItems.join("");
-
-        let adapterSectionHtml = "";
-        if (ifaceEntries.length === 1) {
-          const [onlyName, onlyStats] = ifaceEntries[0];
-          const onlyPal = adapterPalette(onlyName);
-          const isOpen = expandedSingleAdapters.has(job.id);
-          adapterSectionHtml = `
-            <div class="adapter-toggle-wrap">
-              <button type="button" class="adapter-toggle-btn" data-toggle-job="${escHtml(job.id)}" aria-expanded="${isOpen}">
-                <span class="caret">&#9656;</span>
-                <span>1</span>
-                <span class="adapter-toggle-icon" style="color:${onlyPal.stroke};" aria-hidden="true">${getAdapterIcon(onlyName)}</span>
-                <span><strong>${escHtml(onlyName)}:</strong> <span class="mono">${fmtSpeed(onlyStats.bps)}</span></span>
-              </button>
-              <div class="adapter-breakdown" style="display:${isOpen ? "grid" : "none"};">${buildAdapterCardsHtml(ifaceEntries)}</div>
-            </div>
-          `;
-        } else if (ifaceEntries.length >= 2) {
-          adapterSectionHtml = `<div class="adapter-breakdown">${buildAdapterCardsHtml(ifaceEntries)}</div>`;
-        }
-
+        const ifaceEntries = sortedIfaceEntries(job.interfaces);
         const shaVal = shaResults.get(job.id);
-        row.innerHTML = `
-          <div class="job-head">
-            <div class="job-title">${escHtml(job.filename || job.url)}</div>
-            <span class="status-tag ${safeStatus}">${statusIconHtml}${statusLabel}</span>
-          </div>
-          <div class="progress-track"><div class="progress-fill ${job.status === "completed" ? "done" : ""}" style="width:${safePct}%"></div></div>
-          <div class="job-stats-line">${metricsHtml}</div>
-          <div class="job-action-line">
-            ${job.save_dir ? `<button type="button" class="folder-link" title="Open folder in Explorer">${ICONS.folder}<span>Save to: <strong>${escHtml(job.save_dir)}</strong></span></button>` : '<span></span>'}
-            <div class="actions"></div>
-          </div>
-          ${adapterSectionHtml}
-          ${job.error ? `<div class="job-err">${escHtml(job.error)}</div>` : ""}
-          ${shaVal ? `<div class="sha-box"><span class="mono" style="color:var(--muted-foreground);">SHA-256</span><span class="sha-val mono">${escHtml(shaVal)}</span><button class="sm copy-sha-btn">Copy</button><button class="sm close-sha-btn" aria-label="Hide checksum">&times;</button></div>` : ""}
-        `;
+        const structSig = jobStructSig(job, ifaceEntries, shaVal);
 
-        const folderBtn = row.querySelector(".folder-link");
-        if (folderBtn) {
-          folderBtn.onclick = async () => {
-            try { await api(`/api/downloads/${job.id}/open-folder`, { method: "POST" }); }
-            catch (err) { toast(err.message, "err"); }
-          };
-        }
-
-        const toggleBtn = row.querySelector(".adapter-toggle-btn");
-        if (toggleBtn) {
-          toggleBtn.onclick = () => {
-            const expanded = expandedSingleAdapters.has(job.id);
-            if (expanded) expandedSingleAdapters.delete(job.id);
-            else expandedSingleAdapters.add(job.id);
-            const nowOpen = !expanded;
-            toggleBtn.setAttribute("aria-expanded", String(nowOpen));
-            const panel = toggleBtn.nextElementSibling;
-            if (panel) panel.style.display = nowOpen ? "grid" : "none";
-          };
-        }
-
-        if (shaVal) {
-          row.querySelector(".copy-sha-btn").onclick = async () => {
-            await navigator.clipboard.writeText(shaVal);
-            toast("SHA-256 copied", "ok");
-          };
-          row.querySelector(".close-sha-btn").onclick = () => {
-            shaResults.delete(job.id);
-            renderJobs(lastJobs);
-          };
-        }
-
-        const act = row.querySelector(".actions");
-        const addBtn = (text, iconSvg, fn, cls = "sm") => {
-          const b = document.createElement("button");
-          b.className = cls;
-          b.innerHTML = `${iconSvg}<span>${escHtml(text)}</span>`;
-          b.onclick = async () => {
-            b.disabled = true;
-            try { await fn(); }
-            catch (err) { toast(err.message, "err"); }
-            finally { b.disabled = false; }
-          };
-          act.appendChild(b);
-        };
-
-        if (job.status === "awaiting_save") {
-          addBtn("Choose Folder & Start", ICONS.folder, () => openAddModal({ existingJob: job }), "sm primary");
-        }
-        if (job.status === "waiting_schedule") {
-          addBtn("Start Now", ICONS.play, async () => { await api(`/api/downloads/${job.id}/resume`, { method: "POST" }); await refreshOnce(); }, "sm primary");
-        }
-        if (job.status === "downloading" || job.status === "queued" || job.status === "waiting_schedule") {
-          addBtn("Pause", ICONS.pause, async () => { await api(`/api/downloads/${job.id}/pause`, { method: "POST" }); await refreshOnce(); });
-        }
-        if (job.status === "paused" || job.status === "failed") {
-          addBtn("Resume", ICONS.play, async () => { await api(`/api/downloads/${job.id}/resume`, { method: "POST" }); await refreshOnce(); });
-        }
-        if (job.status === "completed") {
-          addBtn("Open File", ICONS.file, () => api(`/api/downloads/${job.id}/open-file`, { method: "POST" }));
-          addBtn("Open Folder", ICONS.folder, () => api(`/api/downloads/${job.id}/open-folder`, { method: "POST" }));
-          addBtn("SHA-256", ICONS.shield, async () => {
-            const res = await api(`/api/downloads/${job.id}/sha256`, { method: "POST" });
-            shaResults.set(job.id, res.sha256);
-            renderJobs(lastJobs);
-            toast("SHA-256 ready", "ok");
-          });
-        }
-        addBtn("Copy URL", ICONS.copy, async () => {
-          await navigator.clipboard.writeText(job.url);
-          toast("URL copied", "ok");
-        });
-        if (
-          currentHealth.has_folder_picker !== false &&
-          ["queued", "paused", "awaiting_save", "waiting_schedule"].includes(job.status)
-        ) {
-          addBtn("Folder", ICONS.folder, async () => {
-            const res = await api(`/api/downloads/${job.id}/folder`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ browse: true }),
-            });
-            if (!res.cancelled) {
-              toast("Folder updated", "ok");
-              await refreshOnce();
-            }
-          });
-        }
-        if (["downloading", "queued", "paused", "awaiting_save", "waiting_schedule"].includes(job.status)) {
-          addBtn("Cancel", ICONS.cancel, async () => { await api(`/api/downloads/${job.id}/cancel`, { method: "POST" }); await refreshOnce(); }, "sm danger");
+        let row = existingRows.get(id);
+        if (!row) {
+          row = buildJobRowElement(job, ifaceEntries, safePct, shaVal, structSig);
+          list.insertBefore(row, cursor);
+        } else if (row.dataset.structSig !== structSig) {
+          const replacement = buildJobRowElement(job, ifaceEntries, safePct, shaVal, structSig);
+          list.replaceChild(replacement, row);
+          if (cursor === row) cursor = replacement;
+          row = replacement;
         } else {
-          addBtn("Remove", ICONS.trash, async () => {
-            await api(`/api/downloads/${job.id}`, { method: "DELETE" });
-            shaResults.delete(job.id);
-            expandedSingleAdapters.delete(job.id);
-            await refreshOnce();
-          });
+          patchJobRowInPlace(row, job, ifaceEntries, safePct);
         }
-        list.appendChild(row);
+
+        if (row !== cursor) {
+          list.insertBefore(row, cursor);
+        } else {
+          cursor = cursor.nextElementSibling;
+        }
       }
     }
 

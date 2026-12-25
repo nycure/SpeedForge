@@ -1124,6 +1124,24 @@ class DownloadQueueServer:
             self._schedule_pending()
         return job
 
+    def cancel_and_remove_job(self, job_id: str) -> bool:
+        """Atomically cancel and remove a pending/awaiting_save job (used when native Save-As is cancelled)."""
+        job = self.jobs.get(job_id)
+        if not job:
+            return False
+        if job.status not in ("awaiting_save", "queued", "waiting_schedule", "paused"):
+            return False
+        job.cancel_requested = True
+        if job.stop_event is not None:
+            job.stop_event.set()
+        if job.task is not None and not job.task.done():
+            return False
+        self._cleanup_job_sidecars(job)
+        self.jobs.pop(job.id, None)
+        self._save_queue()
+        self._broadcast_snapshot()
+        return True
+
     async def _handle_confirm(self, request: web.Request) -> web.Response:
         try:
             body = await request.json()

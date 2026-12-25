@@ -151,6 +151,10 @@ class SpeedForgeDesktopApp:
         self._root = None
         self._tree = None
         self._webview_win = None
+        self._window_visible = not self.start_minimized
+        self._native_prompt_queue: queue.Queue[str | None] = queue.Queue()
+        self._native_prompt_worker: threading.Thread | None = None
+        self._native_prompt_lock = threading.Lock()
         self._quitting = False
         self._open_job_dialogs: dict[str, NewDownloadDialog] = {}
 
@@ -184,6 +188,7 @@ class SpeedForgeDesktopApp:
         return f"http://{self.server.host}:{self.server.port}/?desktop=1&code={code}"
 
     def _request_show_window(self) -> None:
+        self._window_visible = True
         if self._webview_win is not None:
             with contextlib.suppress(Exception):
                 self._webview_win.show()
@@ -201,10 +206,80 @@ class SpeedForgeDesktopApp:
             with contextlib.suppress(Exception):
                 coro.close()
 
+    def _ensure_native_prompt_worker(self) -> None:
+        with self._native_prompt_lock:
+            if self._native_prompt_worker is not None and self._native_prompt_worker.is_alive():
+                return
+            t = threading.Thread(target=self._native_prompt_loop, daemon=True)
+            self._native_prompt_worker = t
+            t.start()
+
+    def _native_prompt_loop(self) -> None:
+        from speedforge_desktop.native_dialog import prompt_save_path_native
+
+        while not self._quitting and not self._stop_flag.is_set():
+            try:
+                job_id = self._native_prompt_queue.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            if job_id is None or self._quitting or self._stop_flag.is_set():
+                continue
+
+            job = self.server.jobs.get(job_id)
+            if job is None or job.status != "awaiting_save":
+                continue
+
+            recent = getattr(self.server.settings, "recent_folders", None) or []
+            initial_dir = (
+                (recent[0] if recent else None)
+                or job.save_dir
+                or self.server.settings.default_download_dir
+                or str(self.server.download_dir)
+            )
+            default_name = (
+                job.filename
+                if job.filename and job.filename != "pending"
+                else "download"
+            )
+            chosen = prompt_save_path_native(initial_dir, default_name)
+
+            if self._quitting or self._stop_flag.is_set():
+                continue
+            job_now = self.server.jobs.get(job_id)
+            if job_now is None or job_now.status != "awaiting_save":
+                continue
+
+            if chosen is None:
+                async def _do_cancel(jid: str = job_id) -> None:
+                    self.server.cancel_and_remove_job(jid)
+
+                self.submit_async(_do_cancel())
+                continue
+
+            chosen_dir, chosen_name = chosen
+
+            async def _do_confirm(jid: str = job_id, d: str = chosen_dir, fn: str = chosen_name) -> None:
+                try:
+                    self.server.confirm_job_destination(
+                        jid,
+                        save_dir=d,
+                        filename=fn,
+                        start_now=True,
+                    )
+                except Exception:
+                    self._request_show_window()
+                    self.server.push_ui_event("confirm_save", job_id=jid)
+
+            self.submit_async(_do_confirm())
+
     def _on_daemon_confirm_save(self, job: DownloadJob) -> None:
         if self._webview_win is not None:
-            self._request_show_window()
-            self.server.push_ui_event("confirm_save", job_id=job.id)
+            if self._window_visible:
+                self._request_show_window()
+                self.server.push_ui_event("confirm_save", job_id=job.id)
+                return
+            self._ensure_native_prompt_worker()
+            self._native_prompt_queue.put_nowait(job.id)
             return
         self.enqueue_ui("confirm_save", job.id)
 
@@ -1006,11 +1081,15 @@ class SpeedForgeDesktopApp:
                     and self._icon is not None
                     and not self._quitting
                 ):
+                    self._window_visible = False
                     with contextlib.suppress(Exception):
                         win.hide()
                     return False
+                self._window_visible = False
                 self._quitting = True
                 self._stop_flag.set()
+                with contextlib.suppress(Exception):
+                    self._native_prompt_queue.put_nowait(None)
                 return True
 
             win.events.closing += _on_closing
@@ -1024,10 +1103,22 @@ class SpeedForgeDesktopApp:
                     if apply_titlebar_by_title(APP_NAME, pid=os.getpid()):
                         return
 
+            def _on_shown() -> None:
+                self._window_visible = True
+                threading.Thread(target=_apply_webview_titlebar, daemon=True).start()
+
+            def _on_minimized() -> None:
+                self._window_visible = False
+
+            def _on_restored() -> None:
+                self._window_visible = True
+
             with contextlib.suppress(Exception):
-                win.events.shown += lambda: threading.Thread(
-                    target=_apply_webview_titlebar, daemon=True
-                ).start()
+                win.events.shown += _on_shown
+            with contextlib.suppress(Exception):
+                win.events.minimized += _on_minimized
+            with contextlib.suppress(Exception):
+                win.events.restored += _on_restored
 
             clip_thread = threading.Thread(target=self._clipboard_watch_loop, daemon=True)
             clip_thread.start()
