@@ -51,11 +51,11 @@ flowchart LR
 
 | Area | Capabilities |
 | :--- | :--- |
-| **Multi-Interface Bonding** | Simultaneous IPv4 + optional `--ipv6` bonding across Wi-Fi, Ethernet, and USB RNDIS/tethering adapters, speed-weighted initial workers with remembered adapter stats, metered byte caps (`--iface-cap`), and multi-mirror bonding (`--mirror`) |
-| **Resilience & Disk Speed** | NTFS `FSCTL_SET_SPARSE` instant pre-allocation, crash-safe atomic `.part.meta.json` resume, RTT/TTFT-adaptive stall rescue, mid-download backend failover (`aiohttp` → `curl_cffi` / `h2`), offline watchdog, and presigned-URL expiry refresh (`403`/`410`) |
+| **Multi-Interface Bonding** | Simultaneous IPv4 + optional `--ipv6` bonding across Wi-Fi, Ethernet, and USB RNDIS/tethering adapters, speed-weighted initial workers with remembered adapter stats, metered byte caps (`--iface-cap`), global/per-adapter speed throttling (`--max-speed`, `--iface-limit`), and multi-mirror bonding (`--mirror`) |
+| **Resilience & Disk Speed** | NTFS `FSCTL_SET_SPARSE` instant pre-allocation, crash-safe atomic `.part.meta.json` resume, RTT/TTFT-adaptive stall rescue, sleep/wake clock-jump recovery, mid-download backend failover (`aiohttp` → `curl_cffi` / `h2`), offline watchdog, and presigned-URL expiry refresh (`403`/`410`) |
 | **HTTP Transports & Routing** | `aiohttp` (HTTP/1.1), `httpx` + `h2` (HTTP/2 with per-interface DNS pinning), and `curl_cffi` (browser TLS impersonation), plus opt-in DNS-over-HTTPS fallback (`--doh`) and `--proxy` support |
-| **Desktop App & Tray** | Native Windows **Warm Editorial** WebView2 UI (`SpeedForgeGUI.exe` / `--tray`, Tkinter fallback) with Save-As confirmation, scaled live throughput graph, ETA, per-adapter icons, Bonding Benchmark modal, History & "Time Saved" analytics, bulk URL / `.txt` drag-and-drop, folder memory, clipboard link watcher, and start-with-Windows toggle in Settings |
-| **Browser Extension & Web UI** | Official [Microsoft Edge Add-on](https://microsoftedge.microsoft.com/addons/detail/kleflgkjpejdnlpfolgieaendghjpncf), [Mozilla Firefox Add-on](https://addons.mozilla.org/en-US/firefox/addon/speedforgedownloadcombiner/), and Chromium MV3 with live toolbar speed badge (`alarms`), optional **Media Stream Sniffer**, **Batch Link Grabber**, per-job adapter selection, and localhost SSE dashboard at `http://127.0.0.1:9742` |
+| **Desktop App & Tray** | Native Windows **Warm Editorial** WebView2 UI (`SpeedForgeGUI.exe` / `--tray`, Tkinter fallback) with jitter-free keyed updates, silent native Save-As dialog (keeps main window hidden in tray; shared with Companion), scaled live throughput graph, ETA, per-adapter icons, Bonding Benchmark modal, History & "Time Saved" analytics, bulk URL / `.txt` drag-and-drop, `Max Concurrent Downloads` (`1–4`), live Global Speed Limit, custom unpacked Extension ID whitelist (Brave/Chrome), folder memory, clipboard link watcher, and start-with-Windows toggle in Settings |
+| **Browser Extension & Web UI** | Official [Microsoft Edge Add-on](https://microsoftedge.microsoft.com/addons/detail/kleflgkjpejdnlpfolgieaendghjpncf), [Mozilla Firefox Add-on](https://addons.mozilla.org/en-US/firefox/addon/speedforgedownloadcombiner/), and Chromium MV3 with live toolbar speed badge (`alarms`), 1-click adapter mode pills (`Bonded (All)` / `<Adapter> only`), optional **Media Stream Sniffer**, **Batch Link Grabber**, per-job adapter selection, and localhost SSE dashboard at `http://127.0.0.1:9742` |
 | **Streams, Media & Torrents** | Multi-interface HLS (`.m3u8`) and DASH (`.mpd`) downloader with pre-download disk-space check, cross-adapter AES-128 key retry, subtitle track (`.vtt`) downloads, and `ffmpeg` muxing; `yt-dlp` extraction (`--extract-media`); optional BitTorrent / `magnet:?` (`libtorrent`) with `.fastresume` persistence |
 | **Benchmarking & Automation** | Built-in Bonding Benchmark (`--benchmark` / UI button), **Night-Mode Scheduler**, Zip-Slip-safe archive extraction (`--extract`), Windows notifications (`--notify`), `--power-action sleep\|shutdown`, SHA-256 verification (`--sha256`), and in-app / CLI GitHub release auto-updater (`--check-update`) |
 
@@ -117,7 +117,7 @@ SpeedForge runs a private HTTP/SSE server on `http://127.0.0.1:9742` so your bro
 - **Local API hardening:** Loopback-only default bind (`127.0.0.1`), 256-bit bearer token with constant-time comparison, single-use 60s code → `HttpOnly; SameSite=Strict` session cookie, `Host` header DNS-rebinding guard, port-pinned loopback CORS, `CSP` / `X-Frame-Options: DENY` / `nosniff`, SSE client cap, and `0o600` token file permissions (POSIX).
 - **Safe file handling:** Strict `entry.output` containment for batch files, UNC/device/sensitive folder blocking (`Startup`, `~/.ssh`), atomic unique `.tmp` writes, archive member/size/compression-ratio limits, normalized tar symlink/hardlink checks, and folder-only open fallback for executables/scripts.
 - **Credential & redirect safety:** `Cookie`/`Authorization`/`Proxy-Authorization` headers are redacted in REST/SSE output, removed from `queue.json` on completion/cancellation, and stripped across cross-origin manifest sub-resources, mirrors, and HTTPS→HTTP redirects.
-- **Updater & CI supply chain:** Strict `https://` + GitHub host allowlist, private `~/.dual_dl/updates/` staging, SHA-256 re-verification before launch, optional detached **Ed25519** signature verification ([`packaging/sign_update.py`](packaging/sign_update.py)), and 40-char commit-SHA-pinned GitHub Actions workflows.
+- **Updater & CI supply chain:** Strict `https://` + GitHub host allowlist, private `~/.dual_dl/updates/` staging, SHA-256 re-verification before launch, pinned detached **Ed25519** signature verification active on `v1.4.5+` ([`packaging/sign_update.py`](packaging/sign_update.py)), and 40-char commit-SHA-pinned GitHub Actions workflows.
 
 See [SECURITY.md](SECURITY.md) for full details and disclosure instructions.
 
@@ -225,10 +225,13 @@ speedforge_core/      Headless download engine (zero rich / tkinter / pystray im
   ├── settings.py      Persistent settings & folder validation
   ├── time_schedule.py Night-mode download window scheduler
   ├── progress.py      Headless ProgressReporter / ProgressBar interfaces
-  └── updater.py       GitHub Releases updater (HTTPS/host allowlist, SHA-256 & optional Ed25519)
+  ├── rate_limit.py    Async token-bucket rate limiter (--max-speed / --iface-limit)
+  ├── native_dialog.py Pure-Win32 topmost Save-As dialog (zero UI/toolkit deps)
+  └── updater.py       GitHub Releases updater (HTTPS/host allowlist, SHA-256 & pinned Ed25519)
 
 speedforge_bridge/    Local HTTP/SSE daemon & browser integration (no tkinter / rich)
   ├── server.py       Authenticated 127.0.0.1:9742 REST + SSE server
+  ├── prompt_queue.py Serialized FIFO queue for standalone native Save-As prompts
   ├── native_host.py  Chrome/Edge/Firefox stdio Native Messaging host (com.dualdl.host)
   └── web_ui/         Single-page Web Dashboard (index.html)
 
@@ -270,7 +273,7 @@ pip install pyinstaller
 Verify version consistency across all release-bound files (`pyproject.toml`, `models.py`, extension manifests, `.iss` scripts, and `AppxManifest.xml`):
 
 ```powershell
-python packaging\check_release_sync.py --expected-tag v1.4.2
+python packaging\check_release_sync.py --expected-tag v1.4.5
 ```
 
 Outputs are written to `dist/`.
@@ -278,7 +281,7 @@ Outputs are written to `dist/`.
 ### Automated CI/CD & Release Pipeline
 - **Every push / PR to `main`:** Runs `tests.yml` (Windows `pytest`), `ci-checks.yml` (version sync, PowerShell AST parse, wheel/sdist + `twine check`), and path-filtered `extension-lint.yml` (JS syntax + `addons-linter`).
 - **Tag push (`vX.Y.Z`):** `release.yml` gates on all 3 verification workflows, builds & smoke-tests Windows installers/ZIPs/extensions + unsigned `.msix` (plus `.sig` when `SPEEDFORGE_UPDATE_SIGNING_KEY` is configured), and creates a **Draft** GitHub Release.
-- **After human review → Publish release:** Automatically triggers **`pypi.yml`** (PyPI Trusted Publishing OIDC) and **`publish-firefox-amo.yml`** (submits the exact release Firefox ZIP to Mozilla AMO listed channel).
+- **After human review → Publish release:** Automatically triggers **`pypi.yml`** (PyPI Trusted Publishing OIDC), **`publish-firefox-amo.yml`** (Mozilla AMO listed channel), and **`publish-edge-addons.yml`** (Microsoft Edge Add-ons API v1.1 via `edge-store` environment).
 
 ---
 
