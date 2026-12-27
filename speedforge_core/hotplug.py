@@ -139,6 +139,7 @@ async def _try_hotplug_interfaces(
                     initial_workers=init_w,
                     max_workers=effective_max,
                     enabled=auto_scale,
+                    scale_interval_sec=2.0,
                 ),
                 mirrors=[
                     MirrorTarget(

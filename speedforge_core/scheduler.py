@@ -32,6 +32,7 @@ class ChunkTask:
     rate_window_bytes: int = 0
     last_split_time: float = 0.0
     attempt_task: asyncio.Task | None = None
+    pending_flush: asyncio.Task | None = None
     iface_idx: int = -1
     cap_reserved: int = 0
 
@@ -421,7 +422,7 @@ class DownloadCoordinator:
 
     async def record_written(self, chunk: ChunkTask, offset: int, length: int) -> None:
         self.tracker.add(offset, offset + length)
-        chunk.written_end = offset + length
+        chunk.written_end = max(chunk.written_end, offset + length)
         chunk.last_progress_time = time.monotonic()
         self.dirty_meta = True
         if self.tracker.is_complete(self.total_size):

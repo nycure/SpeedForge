@@ -143,6 +143,68 @@ async def monitor_interface_recovery(
         iface.monitor_task = None
 
 
+async def _await_pending_flush(chunk: ChunkTask) -> None:
+    """Wait until any in-flight flush for chunk completes, even across repeated cancels."""
+    task = chunk.pending_flush
+    if task is None:
+        return
+    cancelled = False
+    try:
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                cancelled = True
+                continue
+    finally:
+        if chunk.pending_flush is task:
+            chunk.pending_flush = None
+    if cancelled and not task.cancelled():
+        raise asyncio.CancelledError()
+
+
+async def _acquire_rate_tokens(
+    piece_len: int,
+    chunk: ChunkTask,
+    iface: InterfaceRuntime,
+    coordinator: DownloadCoordinator,
+) -> None:
+    """Acquire rate tokens in small slices when throttled so watchdog stays fresh."""
+    iface_lim = iface.rate_limiter
+    glob_lim = coordinator.global_rate_limiter
+    if iface_lim is None and glob_lim is None:
+        return
+    rates = [
+        r
+        for r in (
+            getattr(iface_lim, "rate_bps", 0) if iface_lim is not None else 0,
+            getattr(glob_lim, "rate_bps", 0) if glob_lim is not None else 0,
+        )
+        if r > 0
+    ]
+    step = max(4096, min(rates) // 4) if rates else piece_len
+    remaining = piece_len
+    while remaining > 0:
+        if coordinator.stop_event.is_set() or coordinator.done_event.is_set():
+            return
+        take = min(remaining, step)
+        if iface_lim is not None:
+            await iface_lim.acquire(
+                take,
+                stop_event=coordinator.stop_event,
+                done_event=coordinator.done_event,
+            )
+        if glob_lim is not None:
+            await glob_lim.acquire(
+                take,
+                stop_event=coordinator.stop_event,
+                done_event=coordinator.done_event,
+            )
+        remaining -= take
+        if rates:
+            chunk.last_progress_time = time.monotonic()
+
+
 def _spawn_flush_task(
     data: bytearray | bytes,
     write_offset: int,
@@ -152,8 +214,6 @@ def _spawn_flush_task(
     progress: ProgressBar,
     total_task: ProgressTask,
     iface: InterfaceRuntime,
-    *,
-    force_ui: bool = False,
 ) -> asyncio.Task:
     n = len(data)
 
@@ -165,13 +225,12 @@ def _spawn_flush_task(
             chunk.cap_reserved -= consumed
             iface.release_cap_bytes(consumed)
         iface.bytes_downloaded += n
-        now_t = time.monotonic()
-        if force_ui or (now_t - iface._last_rate_time) >= 0.066:
-            iface.update_rate(now_t)
+        iface.update_rate(time.monotonic())
         progress.update(total_task, advance=n)
         progress.update(iface.task_id, advance=n)
 
     commit_task = asyncio.create_task(_commit_write())
+    chunk.pending_flush = commit_task
     _PENDING_COMMIT_TASKS.add(commit_task)
     commit_task.add_done_callback(_PENDING_COMMIT_TASKS.discard)
     return commit_task
@@ -186,12 +245,14 @@ async def _flush_buffer(
     total_task: ProgressTask,
     iface: InterfaceRuntime,
 ) -> None:
-    if not buf:
+    await _await_pending_flush(chunk)
+    if not buf or getattr(writer, "fatal_error", None) is not None:
         return
-    data = buf
+    data = bytes(buf)
+    buf.clear()
     write_offset = chunk.written_end
     commit_task = _spawn_flush_task(
-        bytes(data),
+        data,
         write_offset,
         chunk,
         writer,
@@ -199,10 +260,12 @@ async def _flush_buffer(
         progress,
         total_task,
         iface,
-        force_ui=True,
     )
-    buf.clear()
-    await asyncio.shield(commit_task)
+    try:
+        await asyncio.shield(commit_task)
+    finally:
+        if commit_task.done() and chunk.pending_flush is commit_task:
+            chunk.pending_flush = None
 
 
 async def _refresh_presigned_mirror(
@@ -509,7 +572,6 @@ async def _execute_chunk_attempt(
         chunk.rate_window_bytes = 0
 
         next_write_offset = req_start
-        pending_flush: asyncio.Task | None = None
         try:
             async for block in resp.iter_chunked(STREAM_READ_SIZE):
                 if coordinator.stop_event.is_set() or coordinator.done_event.is_set():
@@ -519,18 +581,7 @@ async def _execute_chunk_attempt(
                     resp.close()
                     break
                 piece = block if len(block) <= allowed else block[:allowed]
-                if iface.rate_limiter is not None:
-                    await iface.rate_limiter.acquire(
-                        len(piece),
-                        stop_event=coordinator.stop_event,
-                        done_event=coordinator.done_event,
-                    )
-                if coordinator.global_rate_limiter is not None:
-                    await coordinator.global_rate_limiter.acquire(
-                        len(piece),
-                        stop_event=coordinator.stop_event,
-                        done_event=coordinator.done_event,
-                    )
+                await _acquire_rate_tokens(len(piece), chunk, iface, coordinator)
                 if coordinator.stop_event.is_set() or coordinator.done_event.is_set():
                     break
                 buf.extend(piece)
@@ -539,16 +590,14 @@ async def _execute_chunk_attempt(
                 chunk.rate_window_bytes += len(piece)
 
                 if len(buf) >= WRITE_BUFFER_SIZE:
-                    if pending_flush is not None:
-                        await asyncio.shield(pending_flush)
-                        pending_flush = None
+                    await _await_pending_flush(chunk)
                     if writer.fatal_error is not None:
                         break
                     swap_buf = bytes(buf)
                     buf.clear()
                     flush_off = next_write_offset
                     next_write_offset += len(swap_buf)
-                    pending_flush = _spawn_flush_task(
+                    _spawn_flush_task(
                         swap_buf,
                         flush_off,
                         chunk,
@@ -564,16 +613,14 @@ async def _execute_chunk_attempt(
                         resp.close()
                     break
         finally:
-            if pending_flush is not None:
-                await asyncio.shield(pending_flush)
-                pending_flush = None
+            await _await_pending_flush(chunk)
 
         _record_mirror_speed(mirror, chunk.rate_window_bytes, attempt_t0)
 
     if buf and writer.fatal_error is None:
         tail_buf = bytes(buf)
         buf.clear()
-        flush_tail = _spawn_flush_task(
+        _spawn_flush_task(
             tail_buf,
             next_write_offset,
             chunk,
@@ -582,9 +629,8 @@ async def _execute_chunk_attempt(
             progress,
             total_task,
             iface,
-            force_ui=True,
         )
-        await asyncio.shield(flush_tail)
+        await _await_pending_flush(chunk)
 
     if chunk.written_end < chunk.end_excl and not coordinator.stop_event.is_set():
         made_progress = chunk.written_end > req_start
@@ -676,6 +722,9 @@ async def worker_loop(
                     attempt_task.cancel()
                     with contextlib.suppress(BaseException):
                         await attempt_task
+                if chunk.pending_flush is not None:
+                    with contextlib.suppress(BaseException):
+                        await _await_pending_flush(chunk)
                 if buf and writer.fatal_error is None:
                     with contextlib.suppress(BaseException):
                         await asyncio.shield(
@@ -726,6 +775,9 @@ async def worker_loop(
                         )
 
             finally:
+                if chunk.pending_flush is not None:
+                    with contextlib.suppress(BaseException):
+                        await _await_pending_flush(chunk)
                 if buf and writer.fatal_error is None:
                     with contextlib.suppress(BaseException):
                         await asyncio.shield(

@@ -214,7 +214,9 @@ class AiohttpBackendSession(BackendSession):
                     limit=limit,
                     limit_per_host=limit,
                     ssl=ssl_setting,
+                    keepalive_timeout=60,
                     enable_cleanup_closed=True,
+                    ttl_dns_cache=300,
                 )
         else:
             connector = make_connector(

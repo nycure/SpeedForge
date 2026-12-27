@@ -13,7 +13,6 @@ import os
 from pathlib import Path
 import re
 import sys
-import tempfile
 import threading
 import time
 from urllib.parse import unquote, urlparse
@@ -326,11 +325,19 @@ def load_meta(meta_path: Path) -> dict | None:
 def save_meta_atomic(meta_path: Path, state: dict) -> None:
     payload = json.dumps(state, indent=2)
     meta_path.parent.mkdir(parents=True, exist_ok=True)
-    fd, raw_tmp = tempfile.mkstemp(
-        dir=str(meta_path.parent),
-        prefix=f".{meta_path.name}.",
-        suffix=".tmp",
-    )
+    fd = -1
+    raw_tmp = ""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    for attempt in range(8):
+        candidate = meta_path.parent / f".{meta_path.name}.{os.getpid()}.{time.monotonic_ns()}.{attempt}.tmp"
+        try:
+            fd = os.open(str(candidate), flags, 0o600)
+            raw_tmp = str(candidate)
+            break
+        except FileExistsError:
+            continue
+    if fd < 0:
+        raise OSError(f"Failed creating temporary metadata file near {meta_path}")
     tmp_path = Path(raw_tmp)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
