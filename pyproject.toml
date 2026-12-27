@@ -43,6 +43,7 @@ dev = ["pytest>=8.0", "pyinstaller>=6.0"]
 Homepage = "https://github.com/nycure/SpeedForge"
 Repository = "https://github.com/nycure/SpeedForge"
 Issues = "https://github.com/nycure/SpeedForge/issues"
+Funding = "https://github.com/sponsors/nycure"
 
 [project.scripts]
 speedforge = "speedforge_cli.main:main"

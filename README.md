@@ -11,6 +11,8 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0ea5e9)](#quick-start)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776ab)](#run-from-python-source)
 [![License: MIT](https://img.shields.io/badge/License-MIT-slate)](LICENSE)
+[![Sponsor on GitHub](https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-EA4AAA?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/nycure)
+[![Buy Me a Coffee](https://img.shields.io/badge/Support-Buy%20Me%20a%20Coffee-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/nycure)
 
 Windows normally routes all traffic over a single adapter even when both Wi-Fi and Phone USB Tethering are connected. **SpeedForge** bypasses that bottleneck by bonding multiple network interfaces directly at the TCP/UDP socket layer (`IP_UNICAST_IF` / `IPV6_UNICAST_IF`), letting one download pull byte ranges across both connections simultaneously.
 
@@ -282,6 +284,15 @@ Outputs are written to `dist/`.
 - **Every push / PR to `main`:** Runs `tests.yml` (Windows `pytest`), `ci-checks.yml` (version sync, PowerShell AST parse, wheel/sdist + `twine check`), and path-filtered `extension-lint.yml` (JS syntax + `addons-linter`).
 - **Tag push (`vX.Y.Z`):** `release.yml` gates on all 3 verification workflows, builds & smoke-tests Windows installers/ZIPs/extensions + unsigned `.msix` (plus `.sig` when `SPEEDFORGE_UPDATE_SIGNING_KEY` is configured), and creates a **Draft** GitHub Release.
 - **After human review → Publish release:** Automatically triggers **`pypi.yml`** (PyPI Trusted Publishing OIDC), **`publish-firefox-amo.yml`** (Mozilla AMO listed channel), and **`publish-edge-addons.yml`** (Microsoft Edge Add-ons API v1.1 via `edge-store` environment).
+
+---
+
+## Support SpeedForge
+
+SpeedForge is free and open source. If it saves you time or boosts your downloads, consider supporting development:
+
+- **GitHub Sponsors:** [github.com/sponsors/nycure](https://github.com/sponsors/nycure)
+- **Buy Me a Coffee:** [buymeacoffee.com/nycure](https://buymeacoffee.com/nycure)
 
 ---
 
