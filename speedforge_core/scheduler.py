@@ -90,7 +90,12 @@ class BDPScaler:
 
         if self.last_action == "up" and self.baseline_bps > 0:
             if window_bps >= self.baseline_bps * 1.08:
-                step = 2 if (window_bps >= self.baseline_bps * 1.25 and self.target_workers + 2 <= self.max_workers) else 1
+                if window_bps >= self.baseline_bps * 1.30 and self.target_workers + 3 <= self.max_workers:
+                    step = 3
+                elif window_bps >= self.baseline_bps * 1.15 and self.target_workers + 2 <= self.max_workers:
+                    step = 2
+                else:
+                    step = 1
                 self.baseline_bps = window_bps
                 self.plateaus = 0
                 if self.target_workers < self.max_workers:
@@ -254,6 +259,7 @@ class DownloadCoordinator:
         self.max_net_retries = max_net_retries
         self.adaptive_chunk_bytes = adaptive_chunk_bytes
         self.global_rate_limiter = global_rate_limiter
+        self._iface_ttfb: dict[int, float] = {}
         self._next_chunk_id = (max((c.chunk_id for c in chunks), default=0)) + 1
         self._iface_bps: dict[int, float] = {}
         self.cond = asyncio.Condition()
@@ -299,11 +305,15 @@ class DownloadCoordinator:
             owner_bps = bps_map.get(chunk.iface_idx, 0.0)
             if owner_bps > 10_000 and req_bps > 10_000:
                 est_owner_sec = remaining / owner_bps
-                # Avoid interrupting a fast chunk that will already finish in <0.25s
-                if chunk.iface_idx != requester_iface_idx and est_owner_sec < 0.25:
+                helper_ttfb = self._iface_ttfb.get(requester_iface_idx, 0.0)
+                est_helper_sec = helper_ttfb + ((remaining / 2) / req_bps)
+                # Avoid interrupting a chunk that will finish before a split pays off
+                if chunk.iface_idx != requester_iface_idx and (
+                    est_owner_sec < 0.25 or est_owner_sec <= est_helper_sec + 0.25
+                ):
                     continue
                 # Estimate time saved when requester steals half of the remaining bytes
-                est_split_sec = max((remaining / 2) / owner_bps, (remaining / 2) / req_bps)
+                est_split_sec = max((remaining / 2) / owner_bps, est_helper_sec)
                 score_val = max(0.0, est_owner_sec - est_split_sec) * 1_000_000.0 + est_owner_sec
             else:
                 diff_iface_bonus = 1 if chunk.iface_idx != requester_iface_idx else 0
@@ -485,7 +495,7 @@ def choose_adapter_chunk_bytes(
     fallback_bytes: int,
     *,
     min_bytes: int = 256 * 1024,
-    max_bytes: int = 16 * 1024 * 1024,
+    max_bytes: int = 32 * 1024 * 1024,
     target_seconds: float = 1.5,
 ) -> int:
     """Scale chunk size dynamically to ~1.5s of transfer on the adapter's measured rate."""
@@ -504,7 +514,7 @@ def choose_chunk_bytes(total_size: int, total_workers: int, chunk_mb: int) -> in
     target_chunks = max(total_workers * 4, 8)
     raw = max(256 * 1024, total_size // target_chunks)
     aligned = (raw // 65536) * 65536
-    return max(256 * 1024, min(aligned, 4 * 1024 * 1024))
+    return max(256 * 1024, min(aligned, 8 * 1024 * 1024))
 
 
 def build_initial_chunks(

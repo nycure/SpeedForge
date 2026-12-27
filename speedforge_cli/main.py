@@ -503,6 +503,9 @@ def main() -> int:
     if "--native-host" in sys.argv[1:]:
         return run_native_host_loop()
 
+    if sys.platform == "win32":
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+
     parser = build_parser()
     if len(sys.argv) <= 1:
         args = parser.parse_args(["--tray"])

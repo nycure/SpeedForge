@@ -55,9 +55,9 @@ WINDOWS_RESERVED_NAMES = frozenset(
 )
 
 META_VERSION = 1
-STREAM_READ_SIZE = 65536
-WRITE_BUFFER_SIZE = 262144  # 256 KB write batching
-MIN_TAIL_SPLIT_BYTES = 512 * 1024  # 512 KB minimum remaining to split a tail chunk
+STREAM_READ_SIZE = 262144  # 256 KB network read chunks
+WRITE_BUFFER_SIZE = 1048576  # 1 MB write batching
+MIN_TAIL_SPLIT_BYTES = 1024 * 1024  # 1 MB minimum remaining to split a tail chunk
 IP_UNICAST_IF = 31
 IPV6_UNICAST_IF = 31
 

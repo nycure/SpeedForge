@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from bisect import bisect_left
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import ctypes
@@ -85,10 +86,12 @@ def infer_extension_from_mime(content_type: str | None) -> str:
 
 
 class RangeTracker:
-    """Tracks merged half-open byte intervals [start, end_excl) written to disk."""
+    """Tracks merged half-open byte intervals [start, end_excl) with O(log N) merges."""
 
     def __init__(self, initial: list[tuple[int, int]] | None = None) -> None:
         self.intervals: list[tuple[int, int]] = []
+        self._starts: list[int] = []
+        self._completed_bytes: int = 0
         if initial:
             for s, e in initial:
                 self.add(s, e)
@@ -96,26 +99,40 @@ class RangeTracker:
     def add(self, start: int, end_excl: int) -> None:
         if end_excl <= start:
             return
-        new_list: list[tuple[int, int]] = []
-        inserted = False
-        cur_s, cur_e = start, end_excl
-        for s, e in self.intervals:
-            if e < cur_s:
-                new_list.append((s, e))
-            elif s > cur_e:
-                if not inserted:
-                    new_list.append((cur_s, cur_e))
-                    inserted = True
-                new_list.append((s, e))
-            else:
-                cur_s = min(cur_s, s)
-                cur_e = max(cur_e, e)
-        if not inserted:
-            new_list.append((cur_s, cur_e))
-        self.intervals = new_list
+        intervals = self.intervals
+        starts = self._starts
+        if not intervals:
+            intervals.append((start, end_excl))
+            starts.append(start)
+            self._completed_bytes = end_excl - start
+            return
+
+        idx = bisect_left(starts, start)
+        lo = idx
+        if lo > 0 and intervals[lo - 1][1] >= start:
+            lo -= 1
+
+        cur_s = start
+        cur_e = end_excl
+        removed_bytes = 0
+        hi = lo
+        n = len(intervals)
+        while hi < n and intervals[hi][0] <= cur_e:
+            s, e = intervals[hi]
+            removed_bytes += e - s
+            if s < cur_s:
+                cur_s = s
+            if e > cur_e:
+                cur_e = e
+            hi += 1
+
+        # Fast-path common sequential append / merge with last interval
+        intervals[lo:hi] = [(cur_s, cur_e)]
+        starts[lo:hi] = [cur_s]
+        self._completed_bytes += (cur_e - cur_s) - removed_bytes
 
     def completed_bytes(self) -> int:
-        return sum(e - s for s, e in self.intervals)
+        return self._completed_bytes
 
     def missing_intervals(self, total_size: int) -> list[tuple[int, int]]:
         if total_size <= 0:
@@ -135,6 +152,8 @@ class RangeTracker:
     def is_complete(self, total_size: int) -> bool:
         if total_size == 0:
             return True
+        if self._completed_bytes != total_size:
+            return False
         return len(self.intervals) == 1 and self.intervals[0] == (0, total_size)
 
     def to_list(self) -> list[list[int]]:

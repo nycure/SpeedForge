@@ -1065,9 +1065,9 @@ def test_bdp_scaler_ramp_plateau_and_congestion():
     scaler = dual_dl.BDPScaler(initial_workers=2, max_workers=6, enabled=True, scale_interval_sec=1.0)
     t = scaler.last_eval_time
     assert scaler.evaluate(1_000_000, has_pending_work=True, now=t + 1.0) == 3
-    assert scaler.evaluate(2_500_000, has_pending_work=True, now=t + 2.0) == 5
-    assert scaler.evaluate(3_500_000, has_pending_work=True, now=t + 3.0) == 4
-    assert scaler.on_congestion(now=t + 3.5) == 3
+    assert scaler.evaluate(2_500_000, has_pending_work=True, now=t + 2.0) == 6
+    assert scaler.evaluate(3_500_000, has_pending_work=True, now=t + 3.0) == 5
+    assert scaler.on_congestion(now=t + 3.5) == 4
 
 
 def test_parse_iface_workers_and_per_iface_download(tmp_path: Path):

@@ -229,6 +229,7 @@ async def watchdog_loop(
         for iface in ifaces:
             iface.update_rate(now)
             coordinator._iface_bps[iface.idx] = iface.ema_bps
+            coordinator._iface_ttfb[iface.idx] = iface.ttfb_ewma_sec
             if iface.is_available(now) and iface.scaler.enabled:
                 prev_target = iface.target_workers
                 new_target = iface.scaler.evaluate(
@@ -748,6 +749,7 @@ async def download_file(
                         initial_workers=init_w,
                         max_workers=effective_max,
                         enabled=auto_scale,
+                        scale_interval_sec=2.0,
                     )
                     ifaces_rt.append(
                         InterfaceRuntime(

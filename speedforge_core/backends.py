@@ -227,6 +227,7 @@ class AiohttpBackendSession(BackendSession):
             connector=connector,
             headers=headers,
             timeout=timeout,
+            read_bufsize=512 * 1024,
             cookie_jar=aiohttp.CookieJar(unsafe=bool(unsafe_cookies)),
         )
 

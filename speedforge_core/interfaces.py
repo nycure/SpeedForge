@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import ctypes.wintypes as wintypes
 import ipaddress
@@ -349,6 +350,9 @@ def make_socket_factory(iface: InterfaceInfo):
     def socket_factory(addr_info: tuple) -> socket.socket:
         family, sock_type, proto, _, sockaddr = addr_info
         sock = socket.socket(family=family, type=sock_type, proto=proto)
+        if sock_type == socket.SOCK_STREAM:
+            with contextlib.suppress(OSError):
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         if (
             sys.platform == "win32"
             and if_index is not None
@@ -389,5 +393,8 @@ def make_connector(
         limit=limit,
         ssl=ssl_setting,
         resolver=resolver,
+        keepalive_timeout=60,
+        enable_cleanup_closed=True,
+        ttl_dns_cache=300,
         socket_factory=make_socket_factory(iface),
     )

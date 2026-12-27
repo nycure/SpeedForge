@@ -102,10 +102,10 @@ def test_scheduler_mirror_health_and_speed_ranking():
 
 
 def test_scheduler_eta_tail_split_and_adaptive_chunk_coalescing():
-    # Adaptive chunk scaling scales up to 16 MB for fast links
+    # Adaptive chunk scaling scales up to 32 MB for fast links
     assert choose_adapter_chunk_bytes(0.0, 2 * 1024 * 1024) == 2 * 1024 * 1024
     assert choose_adapter_chunk_bytes(10_000_000.0, 4 * 1024 * 1024) == 14_942_208
-    assert choose_adapter_chunk_bytes(50_000_000.0, 4 * 1024 * 1024) == 16 * 1024 * 1024
+    assert choose_adapter_chunk_bytes(50_000_000.0, 4 * 1024 * 1024) == 32 * 1024 * 1024
 
     # ETA-based tail split skips fast chunk finishing in <0.25s
     c_fast = ChunkTask(1, 0, 1_000_000, 0, 0, retries=3, iface_idx=0, last_split_time=0.0)
