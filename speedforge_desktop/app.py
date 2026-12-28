@@ -1150,6 +1150,19 @@ class SpeedForgeDesktopApp:
         root.after(250, self._refresh_ui)
         root.mainloop()
 
+    def _auto_register_native_host(self) -> None:
+        if os.environ.get("SPEEDFORGE_SKIP_AUTO_NATIVE_HOST") == "1":
+            return
+        with contextlib.suppress(Exception):
+            from speedforge_bridge.native_host import ensure_native_host_registered
+
+            custom_ids = list(getattr(self.server.settings, "custom_extension_ids", None) or [])
+            ensure_native_host_registered(
+                state_dir=self.server.state_dir,
+                extension_ids=custom_ids or None,
+                owner="full",
+            )
+
     def run(self) -> None:
         daemon_thread = threading.Thread(target=self._run_daemon_thread, daemon=True)
         daemon_thread.start()
@@ -1157,6 +1170,8 @@ class SpeedForgeDesktopApp:
             raise DownloadError("Timed out waiting for local queue daemon to start.")
         if self._daemon_error is not None:
             raise DownloadError(f"Failed to start local queue daemon: {self._daemon_error}") from self._daemon_error
+
+        threading.Thread(target=self._auto_register_native_host, daemon=True).start()
 
         if self.open_browser:
             import webbrowser

@@ -104,6 +104,7 @@ def test_install_native_host_endpoint_persists_custom_ids(tmp_path: Path) -> Non
             mock_install.assert_called_once_with(
                 state_dir=srv.state_dir,
                 extension_ids=[ID_A, ID_B],
+                owner="full",
             )
 
         async def _json_bad():

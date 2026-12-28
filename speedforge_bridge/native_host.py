@@ -69,16 +69,54 @@ def _check_daemon_health(port: int) -> bool:
     return False
 
 
+def _is_msix_packaged() -> bool:
+    """Return True when running inside a Microsoft Store / MSIX package identity."""
+    if sys.platform == "win32":
+        with contextlib.suppress(Exception):
+            import ctypes
+
+            APPMODEL_ERROR_NO_PACKAGE = 15700
+            length = ctypes.c_uint32(0)
+            rc = ctypes.windll.kernel32.GetCurrentPackageFullName(ctypes.byref(length), None)
+            if rc != APPMODEL_ERROR_NO_PACKAGE:
+                return True
+    return "windowsapps" in str(Path(sys.executable)).lower()
+
+
+def _resolve_msix_alias_path() -> Path | None:
+    """Return %LOCALAPPDATA%\\Microsoft\\WindowsApps\\speedforge.exe if it exists."""
+    local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
+    if not local_app_data:
+        return None
+    alias = Path(local_app_data) / "Microsoft" / "WindowsApps" / "speedforge.exe"
+    return alias if alias.exists() else None
+
+
 def _resolve_frozen_cli_executable() -> Path:
     exe = Path(sys.executable)
     low = exe.name.lower()
     if low == "speedforgecompanion.exe":
         return exe
+    if _is_msix_packaged():
+        alias = _resolve_msix_alias_path()
+        if alias is not None:
+            return alias
     if low == "speedforgegui.exe":
         cli_sibling = exe.with_name("SpeedForge.exe")
         if cli_sibling.exists():
             return cli_sibling
     return exe
+
+
+def _expected_native_target_cmd(script_path: Path | None = None) -> tuple[Path, str]:
+    """Return (resolved_exe_or_entry, launcher_command_line) for the Native Messaging host."""
+    if getattr(sys, "frozen", False):
+        resolved_exe = _resolve_frozen_cli_executable()
+        return resolved_exe, f'"{resolved_exe}" --native-host %*'
+    entry = script_path or (Path(__file__).resolve().parent.parent / "dual_dl.py")
+    if entry.exists():
+        return entry, f'"{sys.executable}" "{entry}" --native-host %*'
+    return Path(sys.executable), f'"{sys.executable}" -m speedforge_cli.main --native-host %*'
 
 
 def _detect_companion_mode() -> str:
@@ -323,18 +361,8 @@ def install_native_host(
     """Write Native Messaging launcher + JSON manifests and register HKCU keys on Windows."""
     state_dir.mkdir(parents=True, exist_ok=True)
     launcher_path = state_dir / "speedforge_native_host.bat"
-    if getattr(sys, "frozen", False):
-        resolved_exe = _resolve_frozen_cli_executable()
-        target_cmd = f'"{resolved_exe}" --native-host %*'
-    else:
-        entry = script_path or (Path(__file__).resolve().parent.parent / "dual_dl.py")
-        if entry.exists():
-            resolved_exe = entry
-            target_cmd = f'"{sys.executable}" "{entry}" --native-host %*'
-        else:
-            resolved_exe = Path(sys.executable)
-            target_cmd = f'"{sys.executable}" -m speedforge_cli.main --native-host %*'
-    launcher_path.write_text(f"@echo off\r\n{target_cmd}\r\n", encoding="utf-8")
+    resolved_exe, target_cmd = _expected_native_target_cmd(script_path=script_path)
+    launcher_path.write_text(f"@echo off\r\n{target_cmd}\r\n", encoding="utf-8", newline="")
 
     eff_owner = (owner or _detect_companion_mode()).strip().lower()
     owners = _load_owners(state_dir)
@@ -370,6 +398,84 @@ def install_native_host(
     }
 
 
+def ensure_native_host_registered(
+    *,
+    state_dir: Path = DEFAULT_STATE_DIR,
+    extension_ids: list[str] | None = None,
+    firefox_extension_ids: list[str] | None = None,
+    script_path: Path | None = None,
+    register_windows_registry: bool = True,
+    owner: str | None = "full",
+) -> bool:
+    """Idempotently register the Native Messaging host when missing or stale.
+
+    Returns True if files/registry were written or updated, False if already current.
+    """
+    launcher_path = state_dir / "speedforge_native_host.bat"
+    chrome_json = state_dir / f"{NATIVE_HOST_NAME}.chrome.json"
+    edge_json = state_dir / f"{NATIVE_HOST_NAME}.edge.json"
+    firefox_json = state_dir / f"{NATIVE_HOST_NAME}.firefox.json"
+
+    up_to_date = all(p.is_file() for p in (launcher_path, chrome_json, edge_json, firefox_json))
+    if up_to_date:
+        _, expected_cmd = _expected_native_target_cmd(script_path=script_path)
+        expected_bat = f"@echo off\r\n{expected_cmd}\r\n"
+        try:
+            current_bat = launcher_path.read_text(encoding="utf-8")
+            if current_bat.replace("\r\n", "\n") != expected_bat.replace("\r\n", "\n"):
+                up_to_date = False
+        except OSError:
+            up_to_date = False
+
+    if up_to_date:
+        expected_chrome, expected_edge = build_native_host_manifests(launcher_path, extension_ids)
+        expected_firefox = build_firefox_native_host_manifest(launcher_path, firefox_extension_ids)
+        for path, expected in (
+            (chrome_json, expected_chrome),
+            (edge_json, expected_edge),
+            (firefox_json, expected_firefox),
+        ):
+            try:
+                if json.loads(path.read_text(encoding="utf-8")) != expected:
+                    up_to_date = False
+                    break
+            except (OSError, json.JSONDecodeError, ValueError, TypeError):
+                up_to_date = False
+                break
+
+    if up_to_date and register_windows_registry and sys.platform == "win32":
+        import winreg
+
+        reg_targets = [
+            (rf"Software\Google\Chrome\NativeMessagingHosts\{NATIVE_HOST_NAME}", chrome_json),
+            (rf"Software\Microsoft\Edge\NativeMessagingHosts\{NATIVE_HOST_NAME}", edge_json),
+            (rf"Software\Mozilla\NativeMessagingHosts\{NATIVE_HOST_NAME}", firefox_json),
+        ]
+        for subkey, manifest_file in reg_targets:
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, subkey) as key:
+                    val, _ = winreg.QueryValueEx(key, "")
+                if str(val) != str(manifest_file):
+                    up_to_date = False
+                    break
+            except OSError:
+                up_to_date = False
+                break
+
+    if up_to_date:
+        return False
+
+    install_native_host(
+        state_dir=state_dir,
+        extension_ids=extension_ids,
+        firefox_extension_ids=firefox_extension_ids,
+        script_path=script_path,
+        register_windows_registry=register_windows_registry,
+        owner=owner,
+    )
+    return True
+
+
 def uninstall_native_host(
     *,
     state_dir: Path = DEFAULT_STATE_DIR,
@@ -391,7 +497,7 @@ def uninstall_native_host(
         if surviving is not None:
             save_meta_atomic(owners_file, owners)
             launcher_path = state_dir / "speedforge_native_host.bat"
-            launcher_path.write_text(f"@echo off\r\n{surviving['target_cmd']}\r\n", encoding="utf-8")
+            launcher_path.write_text(f"@echo off\r\n{surviving['target_cmd']}\r\n", encoding="utf-8", newline="")
             return
 
     if unregister_windows_registry and sys.platform == "win32":

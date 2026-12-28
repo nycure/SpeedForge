@@ -1347,6 +1347,7 @@ class DownloadQueueServer:
                 install_native_host,
                 state_dir=self.state_dir,
                 extension_ids=clean_ids or None,
+                owner="full",
             )
             extra = (
                 f" (including {len(clean_ids)} custom ID{'s' if len(clean_ids) != 1 else ''})"

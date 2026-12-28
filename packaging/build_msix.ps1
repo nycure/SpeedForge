@@ -85,6 +85,9 @@ if ($SourceDir) {
 if (-not (Test-Path (Join-Path $StagingDir "SpeedForgeGUI.exe"))) {
     throw "SpeedForgeGUI.exe not found at root of staging dir: $StagingDir"
 }
+if (-not (Test-Path (Join-Path $StagingDir "SpeedForge.exe"))) {
+    throw "SpeedForge.exe not found at root of staging dir (required for AppExecutionAlias): $StagingDir"
+}
 
 # 5. Copy AppxManifest.xml (stamped to Version="X.Y.Z.0") and Assets/
 $ManifestSrc = Join-Path $MsixDir "AppxManifest.xml"
