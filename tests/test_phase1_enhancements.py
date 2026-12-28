@@ -1,4 +1,4 @@
-"""Tests for Phase 1 enhancements: max_jobs, custom extension IDs, and Companion native prompts."""
+"""Tests for Phase 1 enhancements: max_jobs, custom extension IDs, and Desktop native prompts."""
 
 from __future__ import annotations
 

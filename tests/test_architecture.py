@@ -109,29 +109,9 @@ def test_dashboard_html_resolves_from_bridge():
     assert resolved.parent.parent.name == "speedforge_bridge"
 
 
-def test_companion_entrypoint_and_packaging_are_isolated():
-    comp_py = ROOT / "speedforge_companion.py"
-    found = _collect_imported_roots(comp_py)
-    forbidden = {
-        "tkinter",
-        "rich",
-        "pystray",
-        "PIL",
-        "speedforge_cli",
-        "speedforge_desktop",
-        "dual_dl_core",
-    }
-    overlap = found & forbidden
-    assert not overlap, f"speedforge_companion.py imports forbidden modules: {sorted(overlap)}"
-
-    spec_text = (ROOT / "packaging" / "companion.spec").read_text(encoding="utf-8")
-    assert '"yt_dlp"' in spec_text
-    assert '"tkinter"' in spec_text
-
+def test_extension_and_installer_packaging_sanity():
     full_iss = (ROOT / "packaging" / "installer.iss").read_text(encoding="utf-8")
-    comp_iss = (ROOT / "packaging" / "companion.iss").read_text(encoding="utf-8")
     assert "{{8F6E2F9A-4D2C-4E1B-9F1A-62E8C01D4E31}" in full_iss
-    assert "{{C4D8E2B1-7A3F-4B9E-8C12-9A5D3E7F2B10}" in comp_iss
 
     ext_dir = ROOT / "extension"
     common_dir = ext_dir / "common"

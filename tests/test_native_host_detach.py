@@ -16,7 +16,7 @@ def test_spawn_windows_detached_uses_breakaway_first(monkeypatch):
     monkeypatch.setattr(nh.subprocess, "Popen", fake_popen)
     monkeypatch.setattr(nh, "_spawn_windows_via_cim", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("CIM should not run")))
 
-    nh._spawn_windows_detached(["C:\\App\\SpeedForgeCompanion.exe", "--server", "--port", "9742"])
+    nh._spawn_windows_detached(["C:\\App\\SpeedForge.exe", "--server", "--port", "9742"])
     assert len(calls) == 1
     flags = calls[0]["kwargs"]["creationflags"]
     assert flags & 0x01000000  # CREATE_BREAKAWAY_FROM_JOB
@@ -38,7 +38,7 @@ def test_spawn_windows_detached_falls_back_to_cim_on_access_denied(monkeypatch):
     monkeypatch.setattr(nh.subprocess, "Popen", fake_popen)
     monkeypatch.setattr(nh, "_spawn_windows_via_cim", fake_cim)
 
-    cmd = ["C:\\App\\SpeedForgeCompanion.exe", "--server", "--port", "9742"]
+    cmd = ["C:\\App\\SpeedForge.exe", "--server", "--port", "9742"]
     nh._spawn_windows_detached(cmd)
     assert len(cim_calls) == 1
     assert cim_calls[0][0] == cmd
@@ -57,7 +57,7 @@ def test_spawn_windows_detached_falls_back_to_detached_process_if_cim_fails(monk
     monkeypatch.setattr(nh.subprocess, "Popen", fake_popen)
     monkeypatch.setattr(nh, "_spawn_windows_via_cim", lambda *a, **kw: False)
 
-    nh._spawn_windows_detached(["C:\\App\\SpeedForgeCompanion.exe", "--server", "--port", "9742"])
+    nh._spawn_windows_detached(["C:\\App\\SpeedForge.exe", "--server", "--port", "9742"])
     assert len(popen_flags) == 2
     assert popen_flags[0] & 0x01000000  # CREATE_BREAKAWAY_FROM_JOB
     assert popen_flags[1] & 0x00000008  # DETACHED_PROCESS
@@ -75,13 +75,13 @@ def test_spawn_windows_via_cim_uses_env_vars(monkeypatch):
 
     monkeypatch.setattr(nh.subprocess, "run", fake_run)
     ok = nh._spawn_windows_via_cim(
-        ["C:\\My App\\SpeedForgeCompanion.exe", "--server", "--port", "9742"],
+        ["C:\\My App\\SpeedForge.exe", "--server", "--port", "9742"],
         "C:\\My App",
     )
     assert ok is True
     assert "$env:SF_DAEMON_CMD" in seen["args"][-1]
     assert "$env:SF_DAEMON_CWD" in seen["args"][-1]
-    assert "C:\\My App\\SpeedForgeCompanion.exe" in seen["env"]["SF_DAEMON_CMD"]
+    assert "C:\\My App\\SpeedForge.exe" in seen["env"]["SF_DAEMON_CMD"]
     assert seen["env"]["SF_DAEMON_CWD"] == "C:\\My App"
     assert seen["args"][0] == "powershell"
     assert isinstance(subprocess.list2cmdline(["a"]), str)

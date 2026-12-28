@@ -77,18 +77,15 @@ jobs:
         run: |
           .\packaging\build_windows.ps1 -Version $env:RELEASE_VERSION
 
-      - name: Verify compiled Windows installers silently
+      - name: Verify compiled Windows installer silently
         shell: pwsh
         env:
           RELEASE_VERSION: ${{ steps.meta.outputs.version }}
         run: |
           $setup = "dist\SpeedForge-Setup-$env:RELEASE_VERSION-win64.exe"
-          $comp = "dist\SpeedForgeCompanion-Setup-win64.exe"
           Start-Process -FilePath $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
-          Start-Process -FilePath $comp -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
           & "$env:LocalAppData\Programs\SpeedForge\SpeedForge.exe" --version
           & "$env:LocalAppData\Programs\SpeedForge\SpeedForge.exe" --list-interfaces
-          & "$env:LocalAppData\SpeedForgeCompanion\SpeedForgeCompanion.exe" --version
 
       - name: Sign release installer with Ed25519 (when configured)
         shell: pwsh
@@ -114,10 +111,6 @@ jobs:
             dist/SpeedForge-Setup-${{ steps.meta.outputs.version }}-win64.exe.sha256
             dist/*.sig
             dist/SpeedForge-Portable-${{ steps.meta.outputs.version }}-win64.zip
-            dist/SpeedForgeCompanion-Setup-win64.exe
-            dist/SpeedForgeCompanion-Setup-win64.exe.sha256
-            dist/SpeedForgeCompanion-Setup-${{ steps.meta.outputs.version }}-win64.exe
-            dist/SpeedForgeCompanion-Portable-${{ steps.meta.outputs.version }}-win64.zip
             dist/SpeedForge-Extension-${{ steps.meta.outputs.version }}.zip
             dist/SpeedForge-Extension-Chromium-${{ steps.meta.outputs.version }}.zip
             dist/SpeedForge-Extension-Firefox-${{ steps.meta.outputs.version }}.zip

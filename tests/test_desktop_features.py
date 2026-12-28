@@ -562,9 +562,8 @@ def test_frozen_native_host_prefers_cli_exe_and_webui_xss_escaped(tmp_path, monk
     assert "escHtml(job.error)" in html_text
 
 
-def test_native_host_coexistence_and_companion_parser(tmp_path, monkeypatch):
+def test_native_host_legacy_owner_handoff(tmp_path, monkeypatch):
     from dual_dl_core.native_host import handle_native_command, uninstall_native_host
-    import speedforge_companion
 
     app_dir = tmp_path / "apps"
     app_dir.mkdir()
@@ -585,7 +584,7 @@ def test_native_host_coexistence_and_companion_parser(tmp_path, monkeypatch):
     )
     assert "SpeedForge.exe" in written_full["launcher"].read_text(encoding="utf-8")
 
-    # 2. Companion install updates launcher cleanly under owner="companion" and reports mode="companion"
+    # 2. Legacy companion install updates launcher under owner="companion" and reports mode="companion"
     monkeypatch.setattr(sys, "executable", str(comp_exe))
     written_comp = install_native_host(
         state_dir=state_dir,
@@ -596,7 +595,7 @@ def test_native_host_coexistence_and_companion_parser(tmp_path, monkeypatch):
     creds = handle_native_command({"cmd": "get_credentials"}, state_dir=state_dir)
     assert creds["mode"] == "companion"
 
-    # 3. Uninstalling companion preserves Native Messaging & hands launcher back to surviving SpeedForge.exe
+    # 3. Uninstalling legacy companion preserves Native Messaging & hands launcher back to surviving SpeedForge.exe
     uninstall_native_host(
         state_dir=state_dir,
         unregister_windows_registry=False,
@@ -613,12 +612,6 @@ def test_native_host_coexistence_and_companion_parser(tmp_path, monkeypatch):
     )
     assert not written_comp["launcher"].exists()
     assert not written_comp["edge_manifest"].exists()
-
-    # 5. Companion CLI parser checks
-    parser = speedforge_companion.build_companion_parser()
-    parsed = parser.parse_args(["--install-native-host", "--owner", "companion"])
-    assert parsed.install_native_host is True
-    assert parsed.owner == "companion"
 
 
 def test_desktop_parity_endpoints_and_ui_surface(tmp_path, monkeypatch):

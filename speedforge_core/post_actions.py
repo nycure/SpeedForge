@@ -241,9 +241,8 @@ def get_windows_autostart_command(exe_path: Path | None = None) -> str:
         gui_sib = cur.with_name("SpeedForgeGUI.exe")
         if gui_sib.exists():
             return f'"{gui_sib}" --minimized'
-        if cur.name.lower() in ("speedforgegui.exe", "speedforgecompanion.exe"):
-            flag = "--server" if cur.name.lower() == "speedforgecompanion.exe" else "--minimized"
-            return f'"{cur}" {flag}'
+        if cur.name.lower() == "speedforgegui.exe":
+            return f'"{cur}" --minimized'
         return f'"{cur}" --tray'
     root_gui = Path(__file__).resolve().parent.parent / "speedforge_gui.py"
     if root_gui.exists():

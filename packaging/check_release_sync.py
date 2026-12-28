@@ -7,7 +7,6 @@ Checks:
     - extension/targets/firefox/manifest.json
     - packaging/msix/AppxManifest.xml (X.Y.Z.0)
     - packaging/installer.iss
-    - packaging/companion.iss
 
 Deliberately skips packaging/winget* (updated after release assets are published)
 and default -Version parameters in packaging/build_*.ps1 (overridden in CI).
@@ -78,7 +77,6 @@ def check_sync(expected_tag: str | None = None) -> tuple[str, dict[str, str]]:
             "extension/targets/firefox/manifest.json"
         ),
         "packaging/installer.iss": _read_iss_version("packaging/installer.iss"),
-        "packaging/companion.iss": _read_iss_version("packaging/companion.iss"),
     }
     appx_ver = _read_appx_version("packaging/msix/AppxManifest.xml")
 

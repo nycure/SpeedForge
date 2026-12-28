@@ -494,9 +494,6 @@ def test_packaging_manifests_valid_and_branded(capsys):
         ROOT / "packaging" / "winget" / "nycure.SpeedForge.yaml",
         ROOT / "packaging" / "winget" / "nycure.SpeedForge.installer.yaml",
         ROOT / "packaging" / "winget" / "nycure.SpeedForge.locale.en-US.yaml",
-        ROOT / "packaging" / "winget-companion" / "nycure.SpeedForgeCompanion.yaml",
-        ROOT / "packaging" / "winget-companion" / "nycure.SpeedForgeCompanion.installer.yaml",
-        ROOT / "packaging" / "winget-companion" / "nycure.SpeedForgeCompanion.locale.en-US.yaml",
     ):
         txt = check_path.read_text(encoding="utf-8")
         assert "SpeedForge" in txt
