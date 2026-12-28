@@ -168,6 +168,25 @@ if (releasesLink) {
   });
 }
 
+document.getElementById("openProtocolBtn").addEventListener("click", () => {
+  setStepperState(2);
+  setStatus(false, "Opening SpeedForge...");
+  try {
+    const a = document.createElement("a");
+    a.href = "speedforge://start";
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  } catch {}
+  let tries = 0;
+  const quickPoll = setInterval(async () => {
+    tries += 1;
+    const ok = await checkConnection();
+    if (ok || tries >= 10) clearInterval(quickPoll);
+  }, 1000);
+});
+
 document.getElementById("recheckBtn").addEventListener("click", () => {
   setStatus(false, "Checking connection...");
   checkConnection();

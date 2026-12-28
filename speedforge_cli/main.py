@@ -476,12 +476,27 @@ def try_focus_running_instance(
         return False
 
 
+def _strip_protocol_args(argv: list[str]) -> tuple[list[str], bool]:
+    """Strip any `speedforge://...` URI arguments so Windows protocol activation
+    never breaks argparse or passes untrusted query parameters into downloads."""
+    cleaned: list[str] = []
+    protocol_invoked = False
+    for arg in argv:
+        if isinstance(arg, str) and arg.strip().lower().startswith("speedforge:"):
+            protocol_invoked = True
+            continue
+        cleaned.append(arg)
+    return cleaned, protocol_invoked
+
+
 def gui_main() -> int:
     """Entry point for SpeedForgeGUI.exe (noconsole GUI launcher)."""
     _ensure_stdio_handles()
-    extra = sys.argv[1:]
+    extra, _ = _strip_protocol_args(sys.argv[1:])
     if "--tray" not in extra and "--help" not in extra and "--version" not in extra:
         sys.argv = [sys.argv[0], "--tray", *extra]
+    else:
+        sys.argv = [sys.argv[0], *extra]
     return main()
 
 

@@ -750,6 +750,35 @@ document.getElementById("qualitySelect").addEventListener("change", async (e) =>
 
 document.getElementById("openSetupBtn").addEventListener("click", openSetupTab);
 
+let wakePollTimer = null;
+
+function triggerSpeedForgeProtocol() {
+  try {
+    const a = document.createElement("a");
+    a.href = "speedforge://start";
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  } catch {}
+}
+
+document.getElementById("openSpeedForgeBtn").addEventListener("click", () => {
+  showPopupMessage("Opening SpeedForge...", "ok");
+  triggerSpeedForgeProtocol();
+  if (wakePollTimer) clearInterval(wakePollTimer);
+  let tries = 0;
+  wakePollTimer = setInterval(async () => {
+    tries += 1;
+    await refresh();
+    const badge = document.getElementById("statusBadge");
+    if ((badge && badge.className.includes("online")) || tries >= 10) {
+      clearInterval(wakePollTimer);
+      wakePollTimer = null;
+    }
+  }, 1000);
+});
+
 document.getElementById("openStorePopupBtn").addEventListener("click", () => {
   chrome.tabs.create({ url: MICROSOFT_STORE_URL });
 });

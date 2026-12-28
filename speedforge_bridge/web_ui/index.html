@@ -998,7 +998,10 @@
         <label class="check-row"><input type="checkbox" id="setAutoCat" /> Auto-sort by type (Archives / Videos / ISOs / Programs)</label>
         <label class="check-row" id="rowTrayClose"><input type="checkbox" id="setTrayClose" /> Minimize to tray on close</label>
         <label class="check-row" id="rowClipboard"><input type="checkbox" id="setClipboard" /> Monitor clipboard for download URLs</label>
-        <label class="check-row" style="margin-bottom:0;"><input type="checkbox" id="setAutostart" /> Start minimized when Windows signs in</label>
+        <label class="check-row" id="rowAutostart" style="margin-bottom:0;"><input type="checkbox" id="setAutostart" /> Start minimized when Windows signs in</label>
+        <div id="msixStartupHint" class="field-hint" style="display:none;margin:2px 0 6px 24px;">
+          Microsoft Store build: toggle SpeedForge in <strong>Windows Settings &rarr; Apps &rarr; Startup</strong>.
+        </div>
         <div class="field" style="margin-top:10px;margin-bottom:0;display:flex;gap:12px;flex-wrap:wrap;">
           <div>
             <label class="field-label" for="setMaxJobs">Max Concurrent Downloads</label>
@@ -2099,7 +2102,10 @@
       document.getElementById("setAutoCat").checked = Boolean(currentSettings.auto_category_folders);
       document.getElementById("setTrayClose").checked = Boolean(currentSettings.minimize_to_tray_on_close);
       document.getElementById("setClipboard").checked = Boolean(currentSettings.clipboard_watch);
+      const isMsix = Boolean(currentSettings.is_msix);
       document.getElementById("setAutostart").checked = Boolean(currentSettings.start_with_windows);
+      document.getElementById("setAutostart").disabled = isMsix;
+      document.getElementById("msixStartupHint").style.display = isMsix ? "block" : "none";
       document.getElementById("setMaxJobs").value = String(currentSettings.max_jobs || 2);
       const curSpd = Number(currentSettings.max_speed_bps) || 0;
       document.getElementById("setMaxSpeed").value = curSpd > 0 ? `${(curSpd / 1e6).toFixed(curSpd % 1e6 === 0 ? 0 : 2)}MB/s` : "";

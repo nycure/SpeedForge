@@ -1418,6 +1418,7 @@ class DownloadQueueServer:
             data["clipboard_watch"] = bool(self.clipboard_get_handler())
         else:
             data["clipboard_watch"] = False
+        data["is_msix"] = bool(is_msix_package())
         return web.json_response({"settings": data})
 
     async def _handle_update_settings(self, request: web.Request) -> web.Response:
