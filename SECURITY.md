@@ -28,7 +28,7 @@ We aim to acknowledge reports within a few days and ship fixes in the next patch
 
 ## Verifying Release Integrity
 
-Each GitHub Release includes `SHA256SUMS.txt` (plus per-installer `.sha256` and detached Ed25519 `.sig` sidecars starting at `v1.4.5`). On PowerShell:
+**Microsoft Store** installs (`9NGJZV3SFHX2`) are signed and distributed directly by Microsoft. Each GitHub Release includes `SHA256SUMS.txt` (plus per-installer `.sha256` and detached Ed25519 `.sig` sidecars starting at `v1.4.5`). On PowerShell:
 
 ```powershell
 Get-FileHash .\SpeedForge-Setup-1.4.5-win64.exe -Algorithm SHA256

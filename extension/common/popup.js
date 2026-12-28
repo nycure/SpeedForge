@@ -1,6 +1,6 @@
 const NATIVE_HOST_NAME = "com.dualdl.host";
 const MICROSOFT_STORE_URL =
-  "https://apps.microsoft.com/store/detail/9NGJZV3SFHX2?cid=DevShareMCLPCS";
+  "https://apps.microsoft.com/detail/9NGJZV3SFHX2";
 const DEFAULT_SETTINGS = {
   enabled: true,
   port: 9742,
