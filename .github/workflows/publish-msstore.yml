@@ -1,0 +1,100 @@
+name: Publish MSIX to Microsoft Store
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Published release tag to submit (e.g. v1.4.6)"
+        required: true
+        type: string
+      no_commit:
+        description: "Upload as draft only without committing submission"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  publish-msstore:
+    runs-on: windows-latest
+    environment:
+      name: ms-store
+      url: https://partner.microsoft.com/en-us/dashboard/products/9NGJZV3SFHX2/overview
+    steps:
+      - name: Set up Microsoft Store CLI
+        uses: microsoft/microsoft-store-apppublisher@cc9910a8d59f2eb55cbb83df0a3800cf3b5300e0 # v1.4
+
+      - name: Resolve release tag and version
+        id: meta
+        shell: pwsh
+        env:
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          $tag = if ($env:EVENT_TAG) { $env:EVENT_TAG } else { $env:INPUT_TAG }
+          if (-not $tag) {
+            throw "Error: Could not resolve release tag."
+          }
+          $ver = $tag -replace '^[vV]', ''
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Download exact MSIX package from published GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VER: ${{ steps.meta.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          $asset = "SpeedForge-$env:VER.msix"
+          $outDir = Join-Path $env:RUNNER_TEMP "msstore"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          gh release download $env:TAG --repo $env:REPO --pattern $asset --dir $outDir
+          $msixPath = Join-Path $outDir $asset
+          if (-not (Test-Path $msixPath)) {
+            throw "Error: Expected MSIX asset not found after download: $msixPath"
+          }
+          $sizeMb = [math]::Round((Get-Item $msixPath).Length / 1MB, 2)
+          Write-Host "Downloaded $asset ($sizeMb MB)"
+
+      - name: Configure Microsoft Store CLI credentials
+        shell: pwsh
+        env:
+          AZURE_AD_TENANT_ID: ${{ secrets.AZURE_AD_TENANT_ID }}
+          SELLER_ID: ${{ secrets.SELLER_ID }}
+          AZURE_AD_APPLICATION_CLIENT_ID: ${{ secrets.AZURE_AD_APPLICATION_CLIENT_ID }}
+          AZURE_AD_APPLICATION_SECRET: ${{ secrets.AZURE_AD_APPLICATION_SECRET }}
+        run: |
+          if (-not $env:AZURE_AD_TENANT_ID -or -not $env:SELLER_ID -or -not $env:AZURE_AD_APPLICATION_CLIENT_ID -or -not $env:AZURE_AD_APPLICATION_SECRET) {
+            throw "Error: All 4 secrets (AZURE_AD_TENANT_ID, SELLER_ID, AZURE_AD_APPLICATION_CLIENT_ID, AZURE_AD_APPLICATION_SECRET) must be set in the ms-store environment."
+          }
+          msstore reconfigure `
+            --tenantId $env:AZURE_AD_TENANT_ID `
+            --sellerId $env:SELLER_ID `
+            --clientId $env:AZURE_AD_APPLICATION_CLIENT_ID `
+            --clientSecret $env:AZURE_AD_APPLICATION_SECRET
+
+      - name: Publish MSIX to Microsoft Store
+        shell: pwsh
+        env:
+          NO_COMMIT: ${{ inputs.no_commit }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VER: ${{ steps.meta.outputs.version }}
+        run: |
+          $msixPath = Join-Path (Join-Path $env:RUNNER_TEMP "msstore") "SpeedForge-$env:VER.msix"
+          $args = @("publish", $msixPath, "--appId", "9NGJZV3SFHX2", "-v")
+          if ($env:NO_COMMIT -eq "true") {
+            Write-Host "Uploading SpeedForge $env:TAG as draft only (noCommit)..."
+            $args += "--noCommit"
+          } else {
+            Write-Host "Publishing SpeedForge $env:TAG to Microsoft Store (9NGJZV3SFHX2)..."
+          }
+          msstore @args
+          if ($LASTEXITCODE -ne 0) {
+            throw "msstore publish failed with exit code $LASTEXITCODE"
+          }
