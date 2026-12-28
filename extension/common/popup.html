@@ -88,6 +88,11 @@
       color: var(--emerald);
     }
     .badge.offline {
+      background: var(--amber-soft);
+      border-color: var(--amber-border);
+      color: var(--amber);
+    }
+    .badge.error {
       background: var(--red-soft);
       border-color: var(--red-border);
       color: var(--red);
@@ -142,29 +147,15 @@
     }
     .add-bar input { flex: 1; }
     .add-bar select { width: 82px; flex-shrink: 0; }
-    .ifaces {
-      font-size: 11px;
-      color: var(--muted-foreground);
-      margin-bottom: 6px;
-      display: flex;
+
+    /* Unified single adapter pill bar */
+    .mode-bar {
+      display: none;
       flex-wrap: wrap;
-      gap: 6px;
-      align-items: center;
-    }
-    .iface-pill {
-      display: inline-flex;
       align-items: center;
       gap: 5px;
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 999px;
-      padding: 3px 9px;
-      color: var(--foreground);
-      font-size: 11px;
-      cursor: pointer;
+      margin-bottom: 7px;
     }
-    .iface-pill input { accent-color: var(--primary); margin: 0; }
-    .mode-bar { display: none; flex-wrap: wrap; gap: 5px; margin-bottom: 6px; }
     .mode-pill {
       padding: 4px 10px;
       border-radius: 999px;
@@ -180,8 +171,13 @@
       border-color: var(--primary);
       color: var(--primary-foreground);
     }
-    .popup-msg {
+    .single-tip {
       font-size: 11px;
+      color: var(--muted-foreground);
+      margin-left: 2px;
+    }
+    .popup-msg {
+      font-size: 11.5px;
       color: var(--red);
       margin-bottom: 6px;
       display: none;
@@ -201,7 +197,7 @@
       align-items: center;
       gap: 6px;
       margin-bottom: 6px;
-      font-size: 11px;
+      font-size: 11.5px;
     }
     .media-item {
       display: flex;
@@ -243,7 +239,7 @@
       margin-bottom: 10px;
       box-shadow: var(--shadow-xs);
     }
-    .setup-card p { margin: 6px 0 10px; font-size: 12px; color: var(--muted-foreground); line-height: 1.45; }
+    .setup-card p { margin: 5px 0 10px; font-size: 12px; color: var(--muted-foreground); line-height: 1.45; }
     .token-box {
       background: var(--amber-soft);
       border: 1px solid var(--amber-border);
@@ -293,9 +289,8 @@
     .job-status {
       font-size: 10px;
       font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      padding: 1px 7px;
+      letter-spacing: 0.02em;
+      padding: 2px 7px;
       border-radius: 999px;
       background: var(--accent);
       border: 1px solid var(--border);
@@ -326,7 +321,7 @@
       font-size: 10.5px;
       color: var(--muted-foreground);
     }
-    .iface-split { font-size: 10px; color: var(--muted-foreground); margin-top: 4px; overflow-wrap: anywhere; }
+    .iface-split { font-size: 10.5px; color: var(--muted-foreground); margin-top: 4px; overflow-wrap: anywhere; }
     .job-actions { display: flex; gap: 5px; margin-top: 7px; flex-wrap: wrap; }
     button {
       background: var(--secondary);
@@ -353,8 +348,9 @@
     .empty {
       text-align: center;
       color: var(--muted-foreground);
-      padding: 16px 8px;
+      padding: 16px 10px;
       font-size: 12px;
+      line-height: 1.45;
       background: var(--card);
       border: 1px dashed var(--border);
       border-radius: 10px;
@@ -365,7 +361,7 @@
   <div class="header">
     <div class="brand">
       <div class="logo" aria-hidden="true">SF</div>
-      <div class="title">SpeedForge <span id="statusBadge" class="badge offline">Offline</span></div>
+      <div class="title">SpeedForge <span id="statusBadge" class="badge offline">Checking</span></div>
     </div>
     <div class="header-links">
       <a href="#" id="openDash" style="display:none;">Open App</a>
@@ -376,14 +372,14 @@
   <div class="controls">
     <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12.5px;font-weight:500;">
       <input type="checkbox" id="toggleEnabled" />
-      <span>Intercept browser downloads</span>
+      <span>Speed up browser downloads</span>
     </label>
     <span id="speedTotal" class="speed-readout">0.0 MB/s</span>
   </div>
 
   <div id="addBar" class="add-bar" style="display:none;">
-    <input type="url" id="quickUrl" placeholder="Paste file or stream URL..." />
-    <select id="qualitySelect" title="Preferred video stream quality">
+    <input type="url" id="quickUrl" placeholder="Paste file or video URL..." />
+    <select id="qualitySelect" aria-label="Video quality" title="Preferred video stream quality">
       <option value="best">Best</option>
       <option value="1080p">1080p</option>
       <option value="720p">720p</option>
@@ -393,32 +389,32 @@
   </div>
 
   <div id="appSetup" class="setup-card" style="display:none;">
-    <div style="font-weight:700;font-size:13px;color:var(--foreground);">Install SpeedForge for Windows</div>
-    <p>Get the free SpeedForge app from the Microsoft Store to combine Wi-Fi + 5G USB tethering speeds — zero warnings, auto-connects.</p>
-    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+    <div id="setupHeading" style="font-weight:700;font-size:13px;color:var(--foreground);">SpeedForge isn't connected yet</div>
+    <p id="setupBody">Install the free SpeedForge app from the Microsoft Store to combine Wi-Fi + 5G USB tethering speeds — zero warnings, auto-connects.</p>
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
       <button class="primary" id="openStorePopupBtn">Get from Microsoft Store</button>
+      <button id="retryConnBtn">Retry</button>
       <button id="openSetupBtn">Setup Guide</button>
-      <a href="#" id="toggleManualLink" style="font-size:11px;color:var(--muted-foreground);">Manual token</a>
+      <a href="#" id="toggleManualLink" style="font-size:11px;color:var(--muted-foreground);margin-left:auto;">Manual setup</a>
     </div>
   </div>
 
   <div id="tokenSetup" class="token-box" style="display:none;">
-    <div style="font-weight:600;font-size:12px;color:var(--amber);">Manual Token Setup (Advanced)</div>
-    <div style="font-size:11px;color:var(--muted-foreground);margin-top:2px;">Paste your 64-char token from <code>%USERPROFILE%\.dual_dl\server_token.json</code></div>
-    <input type="password" id="quickToken" placeholder="Paste 64-char hex token..." />
+    <div style="font-weight:600;font-size:12px;color:var(--amber);">Manual Connection (Advanced)</div>
+    <div style="font-size:11px;color:var(--muted-foreground);margin-top:2px;">Only needed if running from source. Paste the token from <code>%USERPROFILE%\.dual_dl\server_token.json</code></div>
+    <input type="password" id="quickToken" placeholder="Paste connection token..." aria-label="Connection token" />
     <button class="primary" id="saveQuickToken">Save Token</button>
   </div>
 
-  <div id="modeBar" class="mode-bar" role="group" aria-label="Adapter mode"></div>
-  <div id="ifacesBox" class="ifaces"></div>
+  <div id="modeBar" class="mode-bar" role="group" aria-label="Internet connections"></div>
   <div id="popupMsg" class="popup-msg" role="alert"></div>
 
   <div id="mediaCard" class="media-card" style="display:none;">
     <div class="media-hdr">
-      <strong style="color:var(--foreground);">Detected Page Media</strong>
+      <strong style="color:var(--foreground);">Videos &amp; Links on This Tab</strong>
       <div style="display:flex;gap:5px;flex-shrink:0;">
-        <button id="enableSnifferBtn" style="display:none;">Enable Sniffer</button>
-        <button id="grabLinksBtn">Grab All Page Links</button>
+        <button id="enableSnifferBtn" style="display:none;" title="Finds MP4 and streaming videos playing on this tab">Detect Videos</button>
+        <button id="grabLinksBtn">Save Multiple Links</button>
       </div>
     </div>
     <div id="mediaList"></div>

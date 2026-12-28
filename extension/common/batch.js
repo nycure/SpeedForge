@@ -100,7 +100,7 @@ async function scanLinks() {
   }
   if (!hasPerm || !chrome.scripting?.executeScript) {
     grantBtn.style.display = "inline-block";
-    setStatusMsg('Click "Allow Page Script & Scan" to extract downloadable links from the page.');
+    setStatusMsg('Click "Allow Reading Links on This Page" to find downloadable files.');
     return;
   }
 
@@ -130,7 +130,7 @@ async function scanLinks() {
     setStatusMsg(`Found ${allLinks.length} unique URLs (${selectedUrls.size} pre-selected downloadable files).`);
     renderList();
   } catch (err) {
-    setStatusMsg(`Could not inspect tab: ${err.message}`, "#B91C1C");
+    setStatusMsg(`Could not read links on this tab: ${err.message}`, "#B91C1C");
   }
 }
 
@@ -218,8 +218,13 @@ document.getElementById("queueBtn").addEventListener("click", async () => {
     const data = await resp.json();
     setStatusMsg(`Queued ${(data.jobs || []).length} download(s) in SpeedForge!`, "#059669");
   } catch (err) {
-    const needsSetup = /failed to fetch|401/i.test(err.message);
-    setStatusMsg(`Failed to queue batch: ${err.message}`, "#B91C1C", needsSetup);
+    const needsSetup = /failed to fetch|401|abort|timeout/i.test(err.message);
+    const friendly = /401/.test(err.message)
+      ? "Connection needs a refresh — open SpeedForge once and try again."
+      : /failed to fetch|abort|timeout/i.test(err.message)
+        ? "Can't reach SpeedForge — make sure the app is open."
+        : err.message;
+    setStatusMsg(`Couldn't queue files: ${friendly}`, "#B91C1C", needsSetup);
   } finally {
     btn.disabled = false;
   }

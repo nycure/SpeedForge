@@ -164,6 +164,46 @@ function notifyUser(title, message, idPrefix = "sf_info") {
   });
 }
 
+function friendlyBgError(err) {
+  const msg = String(err?.message || err || "");
+  if (/401/.test(msg)) {
+    return "Connection needs a refresh — open SpeedForge once and try again.";
+  }
+  if (/failed to fetch|abort|timeout|network/i.test(msg)) {
+    return "Can't reach SpeedForge — make sure the app is open.";
+  }
+  const httpJson = msg.match(/^HTTP \d+:\s*(\{.*\})$/s);
+  if (httpJson) {
+    try {
+      const parsed = JSON.parse(httpJson[1]);
+      if (parsed && parsed.error) return String(parsed.error);
+    } catch {}
+  }
+  return msg.replace(/^HTTP \d+:\s*/, "") || "Please try again.";
+}
+
+let offlineHintShownMemory = false;
+
+async function notifyOfflineOnce() {
+  if (offlineHintShownMemory) return;
+  if (chrome.storage?.session) {
+    try {
+      const saved = await chrome.storage.session.get("sfOfflineHintShown");
+      if (saved && saved.sfOfflineHintShown) {
+        offlineHintShownMemory = true;
+        return;
+      }
+      await chrome.storage.session.set({ sfOfflineHintShown: true });
+    } catch {}
+  }
+  offlineHintShownMemory = true;
+  notifyUser(
+    "SpeedForge isn't open",
+    "Download continued normally in your browser. Open SpeedForge to combine speeds.",
+    "sf_setup"
+  );
+}
+
 async function computeAllowedInterfaces(settings) {
   const disabled = new Set(
     (settings.disabledInterfaces || []).map((s) => String(s).toLowerCase())
@@ -486,7 +526,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     notifyUser("Queued in SpeedForge", res.job?.filename || targetUrl);
     scheduleSpeedBadgePoll(800);
   } catch (err) {
-    notifyUser("SpeedForge Error", String(err));
+    notifyUser("Couldn't add download", friendlyBgError(err));
   }
 });
 
@@ -508,7 +548,10 @@ chrome.downloads.onCreated.addListener(async (item) => {
     if (item.fileSize && item.fileSize > 0 && item.fileSize < minBytes) return;
 
     let { settings: ready } = await resolveReadySettings(true);
-    if (!ready) return;
+    if (!ready) {
+      await notifyOfflineOnce();
+      return;
+    }
 
     const leafName = item.filename ? item.filename.replace(/\\/g, "/").split("/").pop() : "";
     let res;
@@ -545,7 +588,7 @@ chrome.downloads.onCreated.addListener(async (item) => {
     notifyUser("Sent to SpeedForge", res.job?.filename || leafName || targetUrl);
     scheduleSpeedBadgePoll(800);
   } catch (err) {
-    notifyUser("SpeedForge Hand-off Failed", String(err));
+    notifyUser("Kept in browser", friendlyBgError(err));
   }
 });
 

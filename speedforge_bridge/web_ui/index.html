@@ -779,7 +779,7 @@
     <div id="tokenCard" class="card token-banner">
       <div class="token-title">Connect to local SpeedForge daemon</div>
       <div class="inline-group">
-        <input type="password" id="tokenInput" placeholder="Paste daemon bearer token" />
+        <input type="password" id="tokenInput" placeholder="Paste local connection token (Advanced)" />
         <button class="primary" id="saveTokenBtn">Connect</button>
       </div>
     </div>
@@ -818,6 +818,14 @@
           <button type="button" class="queue-chip saved" id="historyChip" title="Open download history"></button>
         </div>
       </div>
+    </div>
+
+    <div id="singleAdapterTip" style="display:none;align-items:center;justify-content:space-between;gap:12px;background:var(--amber-soft);border:1px solid var(--amber-border);border-radius:11px;padding:10px 14px;margin-bottom:14px;font-size:12.5px;color:var(--foreground);">
+      <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#B45309" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2.2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+        <span><strong>Boost your speed:</strong> Only 1 connection detected. Plug in your phone and turn on <strong>USB Tethering</strong> to combine speeds automatically.</span>
+      </div>
+      <button type="button" class="sm" id="dismissSingleTipBtn" style="flex-shrink:0;">Dismiss</button>
     </div>
 
     <div class="card spark-card">
@@ -908,12 +916,12 @@
       <details class="adv-box" id="addAdvBox">
         <summary>Advanced Options</summary>
         <div class="field">
-          <label class="field-label" for="mirrorsInput">Mirrors (comma-separated URLs)</label>
-          <input id="mirrorsInput" type="text" placeholder="https://mirror.example.com/file.iso" />
+          <label class="field-label" for="mirrorsInput">Backup Links (optional)</label>
+          <input id="mirrorsInput" type="text" placeholder="Extra download URLs for the same file, comma-separated" />
         </div>
         <div class="check-grid" style="margin-bottom:10px;">
           <label class="check-row" style="margin:0;"><input type="checkbox" id="extractChk" /> Auto-extract archive</label>
-          <label class="check-row" style="margin:0;"><input type="checkbox" id="mediaChk" /> Resolve via yt-dlp</label>
+          <label class="check-row" style="margin:0;" title="Resolves streaming pages using yt-dlp when installed"><input type="checkbox" id="mediaChk" /> Video page link (YouTube, etc.)</label>
           <label class="check-row" style="margin:0;"><input type="checkbox" id="rememberDefaultChk" /> Set as default folder</label>
           <label class="check-row" style="margin:0;"><input type="checkbox" id="alwaysAskAddChk" /> Always ask where to save</label>
         </div>
@@ -940,8 +948,9 @@
         <button class="modal-close" id="closeBenchModal" aria-label="Close">&times;</button>
       </div>
       <div class="field">
-        <label class="field-label" for="benchUrlInput">Test URL (Range-capable)</label>
+        <label class="field-label" for="benchUrlInput" title="Requires a server supporting byte-range downloads">Speed Test URL</label>
         <input id="benchUrlInput" type="url" value="https://fsn1-speed.hetzner.com/100MB.bin" />
+        <div style="font-size:11px;color:var(--amber);margin-top:5px;">Heads up: uses ~15–50 MB per connection (counts toward mobile data).</div>
       </div>
       <div id="benchResults" style="margin:10px 0;"></div>
       <div id="benchMsg" class="modal-msg" aria-live="polite"></div>
@@ -1002,7 +1011,7 @@
           </div>
           <div style="flex:1;min-width:160px;">
             <label class="field-label" for="setMaxSpeed">Global Speed Limit</label>
-            <input id="setMaxSpeed" type="text" class="mono" placeholder="0 = unlimited (e.g. 5MB/s, 20Mbps)" />
+            <input id="setMaxSpeed" type="text" class="mono" placeholder="Leave blank for unlimited (e.g. 5MB/s)" />
           </div>
         </div>
       </div>
@@ -1027,7 +1036,7 @@
           <button type="button" class="sm" id="installFfmpegBtn" style="display:none;">Install FFmpeg</button>
         </div>
         <div class="tool-row">
-          <span id="torrentStatus">Torrents (libtorrent): Checking...</span>
+          <span id="torrentStatus">Torrents (.torrent / magnet): Checking...</span>
           <span class="mono" style="font-size:11.5px;color:var(--muted-foreground);" id="appVersionLbl"></span>
         </div>
         <div class="inline-group" style="margin-top:10px;flex-wrap:wrap;">
@@ -1677,9 +1686,10 @@
       }
 
       const act = row.querySelector(".actions");
-      const addBtn = (text, iconSvg, fn, cls = "sm") => {
+      const addBtn = (text, iconSvg, fn, cls = "sm", titleText = "") => {
         const b = document.createElement("button");
         b.className = cls;
+        if (titleText) b.title = titleText;
         b.innerHTML = `${iconSvg}<span>${escHtml(text)}</span>`;
         b.onclick = async () => {
           b.disabled = true;
@@ -1710,7 +1720,7 @@
           shaResults.set(job.id, res.sha256);
           renderJobs(lastJobs);
           toast("SHA-256 ready", "ok");
-        });
+        }, "sm", "Verify file integrity checksum");
       }
       addBtn("Copy URL", ICONS.copy, async () => {
         await navigator.clipboard.writeText(job.url);
@@ -2100,9 +2110,9 @@
       document.getElementById("rowTrayClose").style.display = isDesktopMode ? "flex" : "none";
       document.getElementById("rowClipboard").style.display = currentHealth.has_clipboard_watch ? "flex" : "none";
       document.getElementById("setBrowseDirBtn").style.display = currentHealth.has_folder_picker === false ? "none" : "inline-flex";
-      document.getElementById("ffmpegStatus").textContent = `FFmpeg (HLS/DASH): ${currentHealth.ffmpeg_ready ? "Ready" : "Missing"}`;
+      document.getElementById("ffmpegStatus").textContent = `Video Merging (FFmpeg): ${currentHealth.ffmpeg_ready ? "Ready" : "Missing"}`;
       document.getElementById("installFfmpegBtn").style.display = currentHealth.ffmpeg_ready ? "none" : "inline-flex";
-      document.getElementById("torrentStatus").textContent = `Torrents (libtorrent): ${currentHealth.torrents_ready ? "Ready" : "Not installed"}`;
+      document.getElementById("torrentStatus").textContent = `Torrents (.torrent / magnet): ${currentHealth.torrents_ready ? "Ready" : "Not installed"}`;
       document.getElementById("appVersionLbl").textContent = currentHealth.app_version ? `v${currentHealth.app_version}` : "";
       document.getElementById("settingsMsg").textContent = "";
       document.getElementById("settingsModal").classList.add("open");
@@ -2242,6 +2252,11 @@
         document.getElementById("connLabel").textContent = eventSource && eventSource.readyState === 1 ? "Live" : "Online";
         lastIfaces = ifRes.interfaces || [];
         document.getElementById("ifaceCount").textContent = String(lastIfaces.length);
+        const tipEl = document.getElementById("singleAdapterTip");
+        if (tipEl) {
+          const dismissed = localStorage.getItem("sf_hide_single_tip") === "1";
+          tipEl.style.display = (lastIfaces.length === 1 && !dismissed) ? "flex" : "none";
+        }
         renderJobs(dlRes.jobs || []);
       } catch {
         document.getElementById("connDot").classList.remove("ok");
@@ -2285,6 +2300,13 @@
 
     // Event wiring
     bindChartHover();
+    const dismissTipBtn = document.getElementById("dismissSingleTipBtn");
+    if (dismissTipBtn) {
+      dismissTipBtn.onclick = () => {
+        localStorage.setItem("sf_hide_single_tip", "1");
+        document.getElementById("singleAdapterTip").style.display = "none";
+      };
+    }
     document.getElementById("openAddBtn").onclick = () => openAddModal();
     document.getElementById("closeAddModal").onclick = closeAddModal;
     document.getElementById("cancelAddBtn").onclick = closeAddModal;

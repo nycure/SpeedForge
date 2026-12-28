@@ -156,6 +156,7 @@ class SpeedForgeDesktopApp:
         self._native_prompt_worker: threading.Thread | None = None
         self._native_prompt_lock = threading.Lock()
         self._quitting = False
+        self._tray_hint_shown = False
         self._open_job_dialogs: dict[str, NewDownloadDialog] = {}
 
         self.server = DownloadQueueServer(
@@ -1084,6 +1085,13 @@ class SpeedForgeDesktopApp:
                     self._window_visible = False
                     with contextlib.suppress(Exception):
                         win.hide()
+                    if not self._tray_hint_shown:
+                        self._tray_hint_shown = True
+                        with contextlib.suppress(Exception):
+                            self._icon.notify(
+                                "SpeedForge is still running in your system tray so browser downloads stay fast. Right-click the tray icon to quit.",
+                                APP_NAME,
+                            )
                     return False
                 self._window_visible = False
                 self._quitting = True

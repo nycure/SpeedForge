@@ -61,8 +61,10 @@
       color: var(--muted-foreground);
     }
     h1 { font-size: 19px; font-weight: 700; letter-spacing: -0.02em; margin: 2px 0 0; }
-    label { display: block; margin-top: 14px; font-size: 12.5px; font-weight: 500; color: var(--muted-foreground); }
-    label.inline { display: flex; align-items: center; gap: 8px; cursor: pointer; color: var(--foreground); margin-top: 16px; }
+    label { display: block; margin-top: 14px; font-size: 13px; font-weight: 600; color: var(--foreground); }
+    label.inline { display: flex; align-items: flex-start; gap: 9px; cursor: pointer; color: var(--foreground); margin-top: 16px; }
+    label.inline span { display: block; }
+    .help { display: block; font-size: 11.5px; font-weight: 400; color: var(--muted-foreground); margin-top: 3px; line-height: 1.4; }
     input[type="text"], input[type="number"], input[type="password"] {
       width: 100%;
       margin-top: 6px;
@@ -75,7 +77,21 @@
       font-size: 13px;
     }
     input:focus { outline: none; border-color: var(--primary); background: var(--card); }
-    input[type="checkbox"] { accent-color: var(--primary); cursor: pointer; }
+    input[type="checkbox"] { accent-color: var(--primary); cursor: pointer; margin-top: 3px; }
+    details.adv {
+      margin-top: 18px;
+      background: var(--secondary);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 11px 14px;
+    }
+    details.adv summary {
+      cursor: pointer;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--foreground);
+    }
+    details.adv[open] summary { margin-bottom: 6px; }
     .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; align-items: center; }
     button {
       padding: 9px 14px;
@@ -90,7 +106,7 @@
       transition: background-color 0.15s ease, opacity 0.15s ease;
     }
     button:hover:not(:disabled) { background: #262422; }
-    button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+    button:focus-visible, summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
     button:disabled { opacity: 0.55; cursor: not-allowed; }
     button.secondary {
       background: var(--secondary);
@@ -117,30 +133,47 @@
         </div>
       </div>
 
-      <label>Local Port (127.0.0.1)
-        <input type="number" id="port" min="1" max="65535" />
-      </label>
-      <label>Connection Token (auto-synced by SpeedForge)
-        <input type="password" id="token" placeholder="Auto-filled when SpeedForge is installed" />
-      </label>
-      <label>Minimum Auto-Intercept File Size (MB, 0 = all files)
+      <label>Minimum file size to speed up (MB)
+        <span class="help">Skip tiny files under 2 MB so small files and icons download normally in your browser. Set to 0 for all files.</span>
         <input type="number" id="minSizeMb" min="0" step="0.5" />
       </label>
-      <label>Excluded Domains (comma-separated)
-        <input type="text" id="excludedDomains" />
-      </label>
-      <label>Excluded File Extensions (comma-separated)
-        <input type="text" id="excludedExts" />
-      </label>
+
       <label class="inline">
         <input type="checkbox" id="mediaSnifferEnabled" />
-        <span>Enable In-Page Media Stream Sniffer (.m3u8 / .mpd / .mp4)</span>
+        <span>
+          <strong>Detect videos on web pages (MP4 &amp; streams)</strong>
+          <span class="help">Lets you save videos playing on the current tab right from the toolbar popup.</span>
+        </span>
       </label>
+
+      <label>Skip these websites
+        <span class="help">Comma-separated domains you don't want SpeedForge to intercept (for example, work intranet sites).</span>
+        <input type="text" id="excludedDomains" />
+      </label>
+
+      <label>Skip these file types
+        <span class="help">Comma-separated extensions left to your browser (example: html, txt, svg).</span>
+        <input type="text" id="excludedExts" />
+      </label>
+
+      <details class="adv">
+        <summary>Advanced Connection Settings</summary>
+        <label style="margin-top:8px;">Local Port (default 9742)
+          <span class="help">Only change this if you started SpeedForge on a custom port.</span>
+          <input type="number" id="port" min="1" max="65535" />
+        </label>
+        <label>Connection Token
+          <span class="help">Filled in automatically by SpeedForge — leave alone unless running from source.</span>
+          <input type="password" id="token" placeholder="Auto-filled when SpeedForge is installed" />
+        </label>
+        <div style="margin-top:12px;">
+          <button type="button" class="secondary" id="testConn">Test Connection</button>
+        </div>
+      </details>
 
       <div class="row">
         <button id="save">Save Settings</button>
-        <button class="secondary" id="reconnectApp">Reconnect to SpeedForge</button>
-        <button class="secondary" id="testConn">Test Connection</button>
+        <button class="secondary" id="reconnectApp">Reconnect</button>
         <button class="secondary" id="openSetup">Setup Guide</button>
       </div>
       <span id="msg" aria-live="polite"></span>

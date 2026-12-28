@@ -8,6 +8,17 @@ const DEFAULTS = {
   excludedExts: ["html", "htm", "crx", "xpi", "txt", "svg"]
 };
 
+function friendlyError(err) {
+  const msg = String(err?.message || err || "");
+  if (/401/.test(msg)) {
+    return "Connection needs a refresh — open SpeedForge once and click Reconnect.";
+  }
+  if (/failed to fetch|abort|timeout|network/i.test(msg)) {
+    return "Can't reach SpeedForge — make sure the app is open, then try again.";
+  }
+  return msg || "Something went wrong.";
+}
+
 async function load() {
   const s = { ...DEFAULTS, ...(await chrome.storage.local.get(DEFAULTS)) };
   document.getElementById("port").value = s.port;
@@ -64,7 +75,7 @@ document.getElementById("save").addEventListener("click", async () => {
     excludedDomains,
     excludedExts
   });
-  showMsg("Saved!", false);
+  showMsg("Settings saved!", false);
 });
 
 document.getElementById("reconnectApp").addEventListener("click", async () => {
@@ -77,12 +88,12 @@ document.getElementById("reconnectApp").addEventListener("click", async () => {
       await chrome.storage.local.set({ port, token: res.token, appMode: res.mode || "full" });
       document.getElementById("port").value = port;
       document.getElementById("token").value = res.token;
-      showMsg("SpeedForge connected and online!", false);
+      showMsg("SpeedForge connected and ready!", false);
       return;
     }
-    throw new Error(res?.error || "SpeedForge did not return credentials");
-  } catch (err) {
-    showMsg(`Not connected (${err.message}). Click Setup Guide.`, true);
+    throw new Error(res?.error || "SpeedForge did not respond.");
+  } catch {
+    showMsg("Not connected yet — open SpeedForge once or click Setup Guide.", true);
   } finally {
     btn.disabled = false;
   }
@@ -100,9 +111,10 @@ document.getElementById("testConn").addEventListener("click", async () => {
     });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const data = await resp.json();
-    showMsg(`Connected! ${(data.interfaces || []).length} adapter(s) ready.`, false);
+    const count = (data.interfaces || []).length;
+    showMsg(`Connected! ${count} internet connection${count === 1 ? "" : "s"} ready.`, false);
   } catch (err) {
-    showMsg(`Failed: ${err.message}`, true);
+    showMsg(friendlyError(err), true);
   } finally {
     btn.disabled = false;
   }
