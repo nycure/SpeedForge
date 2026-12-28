@@ -5,7 +5,7 @@ import ipaddress
 import socket
 
 APP_NAME = "SpeedForge"
-APP_VERSION = "1.4.5"
+APP_VERSION = "1.4.6"
 GITHUB_REPO = "nycure/SpeedForge"
 
 DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"

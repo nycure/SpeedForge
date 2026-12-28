@@ -1,6 +1,6 @@
 #define MyAppName "SpeedForge"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.4.5"
+  #define MyAppVersion "1.4.6"
 #endif
 #define MyAppPublisher "nycure"
 #define MyAppURL "https://github.com/nycure/SpeedForge"
