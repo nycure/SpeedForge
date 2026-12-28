@@ -117,11 +117,11 @@
         </div>
       </div>
 
-      <label>Companion Daemon Port (localhost 127.0.0.1)
+      <label>Local Port (127.0.0.1)
         <input type="number" id="port" min="1" max="65535" />
       </label>
-      <label>Bearer Auth Token (auto-synced by SpeedForge Companion)
-        <input type="password" id="token" placeholder="Auto-filled when Companion is installed" />
+      <label>Connection Token (auto-synced by SpeedForge)
+        <input type="password" id="token" placeholder="Auto-filled when SpeedForge is installed" />
       </label>
       <label>Minimum Auto-Intercept File Size (MB, 0 = all files)
         <input type="number" id="minSizeMb" min="0" step="0.5" />
@@ -139,9 +139,9 @@
 
       <div class="row">
         <button id="save">Save Settings</button>
-        <button class="secondary" id="pairCompanion">Auto-Pair Companion</button>
+        <button class="secondary" id="reconnectApp">Reconnect to SpeedForge</button>
         <button class="secondary" id="testConn">Test Connection</button>
-        <button class="secondary" id="openSetup">Companion Setup Guide</button>
+        <button class="secondary" id="openSetup">Setup Guide</button>
       </div>
       <span id="msg" aria-live="polite"></span>
     </div>

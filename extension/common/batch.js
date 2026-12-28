@@ -179,7 +179,7 @@ document.getElementById("queueBtn").addEventListener("click", async () => {
     disabledInterfaces: []
   });
   if (!s.token) {
-    setStatusMsg("SpeedForge Companion is not paired yet.", "#B91C1C", true);
+    setStatusMsg("SpeedForge isn't connected yet.", "#B91C1C", true);
     return;
   }
   btn.disabled = true;

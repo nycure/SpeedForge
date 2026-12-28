@@ -1,9 +1,8 @@
 const NATIVE_HOST_NAME = "com.dualdl.host";
-const COMPANION_SETUP_URL =
-  "https://github.com/nycure/SpeedForge/releases/latest/download/SpeedForgeCompanion-Setup-win64.exe";
-const RELEASES_FALLBACK_URL = "https://github.com/nycure/SpeedForge/releases";
+const MICROSOFT_STORE_URL =
+  "https://apps.microsoft.com/store/detail/9NGJZV3SFHX2?cid=DevShareMCLPCS";
+const RELEASES_FALLBACK_URL = "https://github.com/nycure/SpeedForge/releases/latest";
 
-let downloadedId = null;
 let pollTimer = null;
 
 function setStatus(connected, text) {
@@ -27,13 +26,10 @@ async function showReady(port, token, modeLabel) {
     clearInterval(pollTimer);
     pollTimer = null;
   }
-  setStatus(true, "Companion Connected & Online");
+  setStatus(true, "SpeedForge Connected & Online");
   document.getElementById("setupSection").style.display = "none";
   document.getElementById("readySection").style.display = "block";
-  document.getElementById("modeNote").textContent =
-    modeLabel === "companion"
-      ? "Running via Lightweight SpeedForge Companion"
-      : "Running via SpeedForge Engine";
+  document.getElementById("modeNote").textContent = "Connected to SpeedForge Desktop";
 
   const ifaceBox = document.getElementById("ifaceList");
   try {
@@ -49,7 +45,7 @@ async function showReady(port, token, modeLabel) {
       ifaceBox.textContent = "No active network adapters detected yet.";
     }
   } catch {
-    ifaceBox.textContent = "Companion daemon paired successfully.";
+    ifaceBox.textContent = "SpeedForge paired successfully.";
   }
 
   document.getElementById("openDashBtn").onclick = async () => {
@@ -76,7 +72,7 @@ async function checkConnection() {
     const res = await chrome.runtime.sendNativeMessage(NATIVE_HOST_NAME, { cmd: "ensure_daemon" });
     if (res && res.ok && res.token) {
       const port = Number(res.port) || 9742;
-      await chrome.storage.local.set({ port, token: res.token, companionMode: res.mode || "full" });
+      await chrome.storage.local.set({ port, token: res.token, appMode: res.mode || "full" });
       await showReady(port, res.token, res.mode || "full");
       return true;
     }
@@ -95,39 +91,23 @@ async function checkConnection() {
     }
   }
 
-  setStatus(false, "Waiting for SpeedForge Companion installation...");
+  setStatus(false, "Waiting for SpeedForge Desktop to launch...");
   return false;
 }
 
-document.getElementById("downloadCompanionBtn").addEventListener("click", () => {
+document.getElementById("openStoreBtn").addEventListener("click", () => {
   const note = document.getElementById("dlNote");
-  note.textContent = "Starting download of SpeedForgeCompanion-Setup-win64.exe...";
-  chrome.downloads.download(
-    {
-      url: COMPANION_SETUP_URL,
-      filename: "SpeedForgeCompanion-Setup-win64.exe",
-      saveAs: false,
-    },
-    (id) => {
-      if (chrome.runtime.lastError || !id) {
-        note.textContent = "Opening GitHub Releases page so you can grab the latest installer...";
-        chrome.tabs.create({ url: RELEASES_FALLBACK_URL });
-        return;
-      }
-      downloadedId = id;
-      document.getElementById("showDownloadsBtn").style.display = "inline-block";
-      note.textContent = "Downloading! Once complete, run SpeedForgeCompanion-Setup-win64.exe — this page connects automatically.";
-    }
-  );
+  note.textContent = "Opening Microsoft Store — install SpeedForge, then launch it once.";
+  chrome.tabs.create({ url: MICROSOFT_STORE_URL });
 });
 
-document.getElementById("showDownloadsBtn").addEventListener("click", () => {
-  if (downloadedId !== null) {
-    chrome.downloads.show(downloadedId);
-  } else {
-    chrome.downloads.showDefaultFolder();
-  }
-});
+const releasesLink = document.getElementById("releasesLink");
+if (releasesLink) {
+  releasesLink.addEventListener("click", (e) => {
+    e.preventDefault();
+    chrome.tabs.create({ url: RELEASES_FALLBACK_URL });
+  });
+}
 
 document.getElementById("recheckBtn").addEventListener("click", () => {
   setStatus(false, "Checking connection...");

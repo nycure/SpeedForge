@@ -5,7 +5,7 @@ const DEFAULT_SETTINGS = {
   enabled: true,
   port: 9742,
   token: "",
-  companionMode: "full",
+  appMode: "full",
   minSizeMb: 2,
   mediaSnifferEnabled: false,
   streamQuality: "best",
@@ -57,7 +57,7 @@ async function ensureDaemonViaNativeHost() {
       const creds = {
         port: Number(res.port) || 9742,
         token: res.token,
-        companionMode: res.mode || "full"
+        appMode: res.mode || "full"
       };
       await chrome.storage.local.set(creds);
       return { ok: true, credentials: creds };
@@ -458,8 +458,8 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     if (nativeResult.reason === "not_installed") {
       chrome.tabs.create({ url: chrome.runtime.getURL("setup.html") });
       notifyUser(
-        "SpeedForge Companion Needed",
-        "Install the Windows Companion in the opened setup tab to bond Wi-Fi + 5G.",
+        "SpeedForge App Needed",
+        "Install the free SpeedForge app from the Microsoft Store in the opened setup tab.",
         "sf_setup"
       );
     } else {

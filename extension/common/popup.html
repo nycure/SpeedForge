@@ -368,7 +368,7 @@
       <div class="title">SpeedForge <span id="statusBadge" class="badge offline">Offline</span></div>
     </div>
     <div class="header-links">
-      <a href="#" id="openDash" style="display:none;">Dashboard</a>
+      <a href="#" id="openDash" style="display:none;">Open App</a>
       <a href="#" id="openOptions">Settings</a>
     </div>
   </div>
@@ -392,11 +392,12 @@
     <button class="primary" id="quickAddBtn">Download</button>
   </div>
 
-  <div id="companionSetup" class="setup-card" style="display:none;">
-    <div style="font-weight:700;font-size:13px;color:var(--foreground);">Install SpeedForge Companion (Required Once)</div>
-    <p>SpeedForge uses the lightweight Windows Companion helper to combine Wi-Fi + 5G USB tethering speeds automatically.</p>
+  <div id="appSetup" class="setup-card" style="display:none;">
+    <div style="font-weight:700;font-size:13px;color:var(--foreground);">Install SpeedForge for Windows</div>
+    <p>Get the free SpeedForge app from the Microsoft Store to combine Wi-Fi + 5G USB tethering speeds — zero warnings, auto-connects.</p>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-      <button class="primary" id="openSetupBtn">Open 2-Step Setup Guide</button>
+      <button class="primary" id="openStorePopupBtn">Get from Microsoft Store</button>
+      <button id="openSetupBtn">Setup Guide</button>
       <a href="#" id="toggleManualLink" style="font-size:11px;color:var(--muted-foreground);">Manual token</a>
     </div>
   </div>

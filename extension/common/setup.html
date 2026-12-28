@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpeedForge Setup — Windows Companion Helper</title>
+  <title>SpeedForge Setup — Connect Desktop App</title>
   <style>
     :root {
       color-scheme: light;
@@ -191,44 +191,44 @@
         <div class="logo" aria-hidden="true">SF</div>
         <div>
           <div class="eyebrow">Onboarding Guide</div>
-          <h1>SpeedForge Companion Setup</h1>
+          <h1>Connect SpeedForge Desktop</h1>
           <div class="sub">Combine Wi-Fi + 5G USB Tethering directly from your browser</div>
         </div>
       </div>
 
       <div class="status-pill">
         <span id="statusDot" class="dot"></span>
-        <span id="statusText">Checking local Windows Companion...</span>
+        <span id="statusText">Checking local SpeedForge app...</span>
       </div>
 
       <div id="setupSection">
         <p style="font-size:13px;color:var(--muted-foreground);line-height:1.55;margin-top:0;">
           Browsers restrict extensions from bonding two separate network cards directly.
-          Install the tiny <strong>SpeedForge Companion</strong> helper once on Windows — after that, SpeedForge connects and launches silently inside Chrome/Edge automatically.
+          Install the free <strong>SpeedForge</strong> desktop app once from the Microsoft Store — after that, this extension connects automatically with zero warnings and no manual tokens.
         </p>
 
         <div class="step">
-          <div class="step-title">Step 1 — Download the Windows Companion (~15 sec)</div>
-          <p>Download the official SpeedForge Companion installer from GitHub Releases.</p>
+          <div class="step-title">Step 1 — Install SpeedForge from Microsoft Store</div>
+          <p>Free and verified by Microsoft — zero SmartScreen warnings and automatic updates.</p>
           <div class="btn-row">
-            <button id="downloadCompanionBtn" class="primary">Download SpeedForge Companion (.exe)</button>
-            <button id="showDownloadsBtn" style="display:none;">Show Downloaded Installer</button>
+            <button id="openStoreBtn" class="primary">Get SpeedForge on Microsoft Store</button>
           </div>
           <div id="dlNote" class="hint"></div>
         </div>
 
         <div class="step">
-          <div class="step-title">Step 2 — Run the Installer</div>
-          <p>Double-click <code>SpeedForgeCompanion-Setup-win64.exe</code> and finish the short setup. This page detects installation automatically every 2 seconds — no tokens to copy.</p>
+          <div class="step-title">Step 2 — Open SpeedForge Once</div>
+          <p>Launch <strong>SpeedForge</strong> from your Start Menu. It links your browser automatically, and this page flips to Connected every 2 seconds — no tokens to copy.</p>
           <div class="btn-row">
             <button id="recheckBtn">Check Connection Now</button>
           </div>
         </div>
 
         <details>
-          <summary>Advanced: Running SpeedForge from source or custom port?</summary>
+          <summary>Other install options (Winget / GitHub) or running from source?</summary>
           <div style="margin-top:10px;line-height:1.5;">
-            If you launched the standalone engine manually (<code class="cli-pill">python dual_dl.py --server</code>), paste the local bearer token here:
+            Prefer installing outside the Microsoft Store? Use <code class="cli-pill">winget install nycure.SpeedForge</code> or grab the latest build from <a id="releasesLink" href="#" style="color:var(--foreground);text-decoration:underline;">GitHub Releases</a>.<br /><br />
+            If you launched the standalone engine manually (<code class="cli-pill">python dual_dl.py --server</code>), paste the local connection token here:
             <input type="number" id="manualPort" value="9742" min="1" max="65535" />
             <input type="password" id="manualToken" placeholder="Paste 64-char hex bearer token" />
             <div class="btn-row">

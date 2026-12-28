@@ -1,9 +1,11 @@
 const NATIVE_HOST_NAME = "com.dualdl.host";
+const MICROSOFT_STORE_URL =
+  "https://apps.microsoft.com/store/detail/9NGJZV3SFHX2?cid=DevShareMCLPCS";
 const DEFAULT_SETTINGS = {
   enabled: true,
   port: 9742,
   token: "",
-  companionMode: "full",
+  appMode: "full",
   mediaSnifferEnabled: false,
   streamQuality: "best",
   disabledInterfaces: []
@@ -48,13 +50,13 @@ async function tryNativePair() {
       const creds = {
         port: Number(res.port) || 9742,
         token: res.token,
-        companionMode: res.mode || "full"
+        appMode: res.mode || "full"
       };
       await chrome.storage.local.set(creds);
       return creds;
     }
   } catch {
-    // Companion missing or not yet registered
+    // Desktop app missing or not yet registered
   }
   return null;
 }
@@ -121,7 +123,7 @@ function getSelectedInterfacesPayload(ifaces, settings) {
 }
 
 function showOfflineState(hasToken) {
-  document.getElementById("companionSetup").style.display = "block";
+  document.getElementById("appSetup").style.display = "block";
   document.getElementById("tokenSetup").style.display =
     manualBoxExpanded || hasToken ? "block" : "none";
   document.getElementById("addBar").style.display = "none";
@@ -294,7 +296,7 @@ async function refresh() {
   try {
     let settings = await getSettings();
     const badge = document.getElementById("statusBadge");
-    const companionSetup = document.getElementById("companionSetup");
+    const appSetup = document.getElementById("appSetup");
     const tokenSetup = document.getElementById("tokenSetup");
     const addBar = document.getElementById("addBar");
     const toolbarRow = document.getElementById("toolbarRow");
@@ -385,13 +387,27 @@ async function refresh() {
 
       badge.textContent = "Online";
       badge.className = "badge online";
-      companionSetup.style.display = "none";
+      appSetup.style.display = "none";
       tokenSetup.style.display = "none";
       addBar.style.display = "flex";
       toolbarRow.style.display = "flex";
       openDash.style.display = "inline";
       openDash.onclick = async (e) => {
         e.preventDefault();
+        try {
+          const showResp = await fetch(`http://127.0.0.1:${settings.port}/api/show-window`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${settings.token}` },
+            signal: AbortSignal.timeout(1500)
+          });
+          if (showResp.ok) {
+            const showData = await showResp.json();
+            if (showData && showData.shown) {
+              showPopupMessage("Opened SpeedForge.", false);
+              return;
+            }
+          }
+        } catch {}
         let dashUrl = `http://127.0.0.1:${settings.port}/`;
         try {
           const ex = await fetch(`http://127.0.0.1:${settings.port}/api/auth/exchange`, {
@@ -558,7 +574,7 @@ async function refresh() {
       lastIfaceSig = null;
       manualBoxExpanded = true;
       showOfflineState(true);
-      ifacesBox.textContent = "Token rejected — run Companion Setup Guide or update token below.";
+      ifacesBox.textContent = "Token rejected — open SpeedForge Setup Guide or update token below.";
     }
   } finally {
     isRefreshing = false;
@@ -574,6 +590,10 @@ document.getElementById("qualitySelect").addEventListener("change", async (e) =>
 });
 
 document.getElementById("openSetupBtn").addEventListener("click", openSetupTab);
+
+document.getElementById("openStorePopupBtn").addEventListener("click", () => {
+  chrome.tabs.create({ url: MICROSOFT_STORE_URL });
+});
 
 document.getElementById("toggleManualLink").addEventListener("click", (e) => {
   e.preventDefault();

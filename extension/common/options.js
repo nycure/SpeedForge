@@ -67,22 +67,22 @@ document.getElementById("save").addEventListener("click", async () => {
   showMsg("Saved!", false);
 });
 
-document.getElementById("pairCompanion").addEventListener("click", async () => {
-  const btn = document.getElementById("pairCompanion");
+document.getElementById("reconnectApp").addEventListener("click", async () => {
+  const btn = document.getElementById("reconnectApp");
   btn.disabled = true;
   try {
     const res = await chrome.runtime.sendNativeMessage(NATIVE_HOST_NAME, { cmd: "ensure_daemon" });
     if (res && res.ok && res.token) {
       const port = Number(res.port) || 9742;
-      await chrome.storage.local.set({ port, token: res.token, companionMode: res.mode || "full" });
+      await chrome.storage.local.set({ port, token: res.token, appMode: res.mode || "full" });
       document.getElementById("port").value = port;
       document.getElementById("token").value = res.token;
-      showMsg("Companion paired and online!", false);
+      showMsg("SpeedForge connected and online!", false);
       return;
     }
-    throw new Error(res?.error || "Companion did not return credentials");
+    throw new Error(res?.error || "SpeedForge did not return credentials");
   } catch (err) {
-    showMsg(`Not paired (${err.message}). Click Companion Setup Guide.`, true);
+    showMsg(`Not connected (${err.message}). Click Setup Guide.`, true);
   } finally {
     btn.disabled = false;
   }
