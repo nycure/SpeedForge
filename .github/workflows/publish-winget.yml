@@ -1,0 +1,47 @@
+name: Publish Installer to Winget
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Published release tag to submit to Winget (e.g. v1.4.6)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish-winget:
+    runs-on: windows-latest
+    environment:
+      name: winget
+      url: https://github.com/microsoft/winget-pkgs/pulls?q=is%3Apr+nycure.SpeedForge
+    steps:
+      - name: Resolve release tag and version
+        id: meta
+        shell: pwsh
+        env:
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          $tag = if ($env:EVENT_TAG) { $env:EVENT_TAG } else { $env:INPUT_TAG }
+          if (-not $tag) {
+            throw "Error: Could not resolve release tag."
+          }
+          $ver = $tag -replace '^[vV]', ''
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Submit version update PR to microsoft/winget-pkgs
+        uses: vedantmgoyal9/winget-releaser@b7370d4d152efdce803a26cc6ca9eee58cb2ad54 # v2
+        with:
+          identifier: nycure.SpeedForge
+          version: ${{ steps.meta.outputs.version }}
+          release-tag: ${{ steps.meta.outputs.tag }}
+          installers-regex: '^SpeedForge-Setup-.*-win64\.exe$'
+          fork-user: nycure
+          release-notes-url: https://github.com/nycure/SpeedForge/releases/tag/${{ steps.meta.outputs.tag }}
+          token: ${{ secrets.WINGET_TOKEN }}

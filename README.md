@@ -3,6 +3,7 @@
 **Combine your Wi-Fi and 5G/4G USB Tethering bandwidth natively on Windows — no VPN subscriptions, no external proxies, zero monthly data caps.**
 
 [![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-Live-0078D4?logo=microsoft&logoColor=white)](https://apps.microsoft.com/detail/9NGJZV3SFHX2)
+[![Winget](https://img.shields.io/badge/Winget-nycure.SpeedForge-0078D4?logo=windows&logoColor=white)](https://github.com/microsoft/winget-pkgs/tree/master/manifests/n/nycure/SpeedForge)
 [![Microsoft Edge Add-on](https://img.shields.io/badge/Microsoft%20Edge-Extension%20Live-0078D7?logo=microsoftedge&logoColor=white)](https://microsoftedge.microsoft.com/addons/detail/kleflgkjpejdnlpfolgieaendghjpncf)
 [![Firefox Add-on](https://img.shields.io/badge/Firefox-Add--on%20Live-FF7139?logo=firefox&logoColor=white)](https://addons.mozilla.org/en-US/firefox/addon/speedforgedownloadcombiner/)
 [![PyPI](https://img.shields.io/pypi/v/speedforge?label=PyPI&color=3776ab)](https://pypi.org/project/speedforge/)
@@ -80,7 +81,11 @@ Keep your laptop connected to **Wi-Fi** and plug in your phone with **USB Tether
 > **Note:** **SpeedForge Companion has been retired** (archived at Git tag `companion-final`). The main SpeedForge app now handles all browser integration directly with no second install.
 
 #### Option B: Standalone Windows Desktop App & CLI *(No Browser Extension Needed)*
-Download **`SpeedForge-Setup-*-win64.exe`** (or Portable ZIP, or optional unsigned **`SpeedForge-*.msix`**) from [GitHub Releases](https://github.com/nycure/SpeedForge/releases):
+Install via **Winget** (or download **`SpeedForge-Setup-*-win64.exe`** / Portable ZIP from [GitHub Releases](https://github.com/nycure/SpeedForge/releases)):
+
+```powershell
+winget install nycure.SpeedForge
+```
 
 - Launch **SpeedForge** (`SpeedForgeGUI.exe`) for the standalone Desktop Window + Save-As modal + System Tray, or
 - Use `SpeedForge.exe` in PowerShell / Command Prompt for CLI downloads & scripting.
